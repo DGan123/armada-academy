@@ -1,0 +1,13 @@
+{
+  "name": "armada-academy-miniapp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/serve.mjs",
+    "build": "node scripts/build.mjs",
+    "test": "node --test --test-isolation=none",
+    "setup:bot": "node --env-file=.env scripts/setup-bot.mjs"
+  },
+  "engines": { "node": ">=22" }
+}
