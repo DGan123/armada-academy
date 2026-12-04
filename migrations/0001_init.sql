@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, first_name TEXT NOT NULL, username TEXT NOT NULL DEFAULT '', last_seen INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS progress (user_id INTEGER NOT NULL, item_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('lesson','quiz')), PRIMARY KEY(user_id,item_id,kind));
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS bot_updates (update_id INTEGER PRIMARY KEY, created_at INTEGER NOT NULL);

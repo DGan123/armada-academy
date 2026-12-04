@@ -1,0 +1,124 @@
+import { validateInitData, secureEqual } from './auth.mjs';
+import { modules } from '../public/curriculum.js';
+import { cleanProgress } from '../public/lib.js';
+import { DEFAULT_REGISTRATION_URL, externalURL, validateEvent } from '../public/community-data.js';
+import { listEvents, saveEvent } from './events.mjs';
+const json=(body,status=200,headers={})=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
+async function setting(env,key){return (await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first())?.value||'';}
+const adminName=env=>(env.ADMIN_USERNAME||'').replace(/^@/,'').toLowerCase();
+const adminKey=env=>`admin_id:${adminName(env)}`;
+async function isAdmin(env,user){return !!adminName(env)&&String(user.id)===await setting(env,adminKey(env));}
+async function claimAdmin(env,user){
+  if(await isAdmin(env,user))return true;
+  if(!adminName(env)||user.username?.toLowerCase()!==adminName(env))return false;
+  // The first verified account is pinned permanently; username reuse cannot replace it.
+  await env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO NOTHING').bind(adminKey(env),String(user.id)).run();
+  return isAdmin(env,user);
+}
+async function saveUser(env,user){await env.DB.prepare('INSERT INTO users (id,first_name,username,last_seen) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET first_name=excluded.first_name,username=excluded.username,last_seen=excluded.last_seen').bind(user.id,user.first_name,user.username||'',Date.now()).run();}
+async function getProgress(env,id){const rows=await env.DB.prepare('SELECT item_id,kind FROM progress WHERE user_id = ?').bind(id).all();return cleanProgress({completed:rows.results.filter(r=>r.kind==='lesson').map(r=>r.item_id),passed:rows.results.filter(r=>r.kind==='quiz').map(r=>r.item_id)},modules);}
+async function stats(env){const users=await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first();const counts=await env.DB.prepare('SELECT kind, COUNT(*) AS n FROM progress GROUP BY kind').all();return {users:users.n,lessons:counts.results.find(r=>r.kind==='lesson')?.n||0,quizzes:counts.results.find(r=>r.kind==='quiz')?.n||0};}
+function telegramURL(value){try{const u=new URL(value);return u.protocol==='https:'&&u.hostname==='t.me'&&!u.username&&!u.password&&u.pathname.length>1?u.href:null}catch{return null}}
+export async function telegram(env,method,body){if(!env.BOT_TOKEN)throw new Error('Bot unavailable');const response=await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});const result=await response.json();if(!response.ok||!result.ok)throw new Error('Telegram API failed');return result.result;}
+async function botUpdate(update,env){
+  const msg=update.message;if(!msg||msg.chat?.type!=='private'||!msg.from||typeof msg.text!=='string')return;
+  const [cmd,...args]=msg.text.trim().split(/\s+/);const command=cmd.split('@')[0].toLowerCase();const reply=(text,extra={})=>telegram(env,'sendMessage',{chat_id:msg.chat.id,text,...extra});
+  if(command==='/id'){await reply(`Ваш Telegram ID: ${msg.from.id}`);return;}
+  if(command==='/claimadmin'){
+    await reply(await claimAdmin(env,msg.from)?'Администратор привязан по числовому Telegram ID. Откройте академию → Мой прогресс → Управление. Команды: /admin, /setchannel https://t.me/…, /setchat https://t.me/…':'Нет доступа: аккаунт не назначен администратором или доступ уже привязан к другому Telegram ID.');return;
+  }
+  if(['/admin','/setchannel','/setchat'].includes(command)){
+    if(!await isAdmin(env,msg.from)){await reply('Нет доступа. Администратор может привязать аккаунт командой /claimadmin.');return;}
+    if(command==='/admin'){const s=await stats(env);await reply(`Armada Academy\nУчастников обучения: ${s.users}\nПрочитано уроков: ${s.lessons}\nПройдено тестов: ${s.quizzes}\n\n/setchannel https://t.me/… — канал\n/setchat https://t.me/… — чат`);return;}
+    const url=telegramURL(args[0]);if(!url){await reply('Укажите ссылку вида https://t.me/имя или https://t.me/+приглашение');return;}
+    await env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(command==='/setchannel'?'channel_url':'chat_url',url).run();await reply('Ссылка сохранена. Она появится в разделе «Сообщество».');return;
+  }
+  if(['/start','/learn','/help'].includes(command)){
+    const url=new URL(env.APP_URL);if(url.protocol!=='https:')throw new Error('Invalid app URL');
+    if(command==='/start'&&args[0]==='admin')url.hash='/admin';
+    await reply('Добро пожаловать в Armada Academy!\n\n8 модулей, 24 коротких урока, тесты и библиотека по материалам Armada HUB. Учитесь в своём темпе.\n\n/learn — открыть обучение\n/id — ваш Telegram ID\n/help — помощь', {reply_markup:{inline_keyboard:[[{text:'Открыть академию',web_app:{url:url.href}}],[{text:'Администратор',url:`https://t.me/${env.SUPPORT_USERNAME||'ArmadaCommunitySUPPORT'}`}]]}});
+  }
+}
+export default {async fetch(request,env){
+  const url=new URL(request.url);const origin=request.headers.get('Origin');let allowed='';try{allowed=new URL(env.APP_URL).origin}catch{}
+  const cors=origin&&origin===allowed?{'Access-Control-Allow-Origin':origin,'Vary':'Origin','Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Methods':'GET, PUT, POST, OPTIONS'}:{};
+  if(origin&&origin!==allowed)return json({error:'Origin not allowed'},403);
+  if(request.method==='OPTIONS')return new Response(null,{status:204,headers:cors});
+  if(url.pathname==='/api/health')return json({ok:true},200,cors);
+  try{
+    if(url.pathname==='/telegram/webhook'){
+      if(request.method!=='POST')return json({error:'Method not allowed'},405);
+      if(!secureEqual(request.headers.get('X-Telegram-Bot-Api-Secret-Token'),env.WEBHOOK_SECRET))return json({error:'Unauthorized'},401);
+      const body=await request.text();if(body.length>65536)return json({error:'Too large'},413);let update;try{update=JSON.parse(body)}catch{return json({error:'Invalid JSON'},400)}
+      if(!Number.isSafeInteger(update.update_id))return json({error:'Invalid update'},400);
+      // Completed updates are skipped. Failed delivery remains retryable by Telegram.
+      if(await env.DB.prepare('SELECT update_id FROM bot_updates WHERE update_id = ?').bind(update.update_id).first())return json({ok:true});
+      await botUpdate(update,env);
+      await env.DB.prepare('INSERT OR IGNORE INTO bot_updates (update_id,created_at) VALUES (?,?)').bind(update.update_id,Date.now()).run();
+      await env.DB.prepare('DELETE FROM bot_updates WHERE created_at < ?').bind(Date.now()-7*86400000).run();
+      return json({ok:true});
+    }
+    if(url.pathname==='/api/config'&&request.method==='GET')return json({channelUrl:await setting(env,'channel_url'),chatUrl:await setting(env,'chat_url'),registrationUrl:await setting(env,'registration_url')||DEFAULT_REGISTRATION_URL},200,cors);
+    const eventId=url.pathname.match(/^\/api\/admin\/events\/([a-f0-9-]{36})$/)?.[1];
+    if(url.pathname==='/api/events'){
+      if(request.method!=='GET')return json({error:'Method not allowed'},405,cors);
+      if(!Number.isSafeInteger(Number(url.searchParams.get('offset')||0))||Number(url.searchParams.get('offset')||0)<0||!['','online','offline'].includes(url.searchParams.get('format')||''))return json({error:'Некорректный фильтр'},400,cors);
+      return json(await listEvents(env,url),200,cors);
+    }
+    if(!eventId&&!['/api/me','/api/progress','/api/admin/claim','/api/admin/stats','/api/admin/learners','/api/admin/settings','/api/admin/events'].includes(url.pathname))return json({error:'Not found'},404,cors);
+    let user;try{const auth=request.headers.get('Authorization')||'';if(!auth.startsWith('tma '))throw new Error();user=await validateInitData(auth.slice(4),env.BOT_TOKEN)}catch{return json({error:'Откройте приложение заново через Telegram'},401,cors)}
+    if(url.pathname==='/api/admin/claim'){
+      if(request.method!=='POST')return json({error:'Method not allowed'},405,cors);
+      if(!await claimAdmin(env,user))return json({error:'Доступ разрешён только назначенному Telegram-аккаунту администратора.'},403,cors);
+      await saveUser(env,user);return json({isAdmin:true},200,cors);
+    }
+    if(url.pathname.startsWith('/api/admin/')){
+      if(!await isAdmin(env,user))return json({error:'Forbidden'},403,cors);
+      if(url.pathname==='/api/admin/settings'){
+        if(request.method==='GET')return json({registrationUrl:await setting(env,'registration_url')||DEFAULT_REGISTRATION_URL},200,cors);
+        if(request.method!=='PUT')return json({error:'Method not allowed'},405,cors);
+        const text=await request.text();if(text.length>5000)return json({error:'Too large'},413,cors);
+        let raw;try{raw=JSON.parse(text)}catch{return json({error:'Invalid JSON'},400,cors)}
+        const registrationUrl=externalURL(raw?.registrationUrl);
+        if(!registrationUrl)return json({error:'Укажите действующую ссылку https:// без логина и пароля.'},400,cors);
+        await env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind('registration_url',registrationUrl).run();
+        return json({registrationUrl},200,cors);
+      }
+      if(url.pathname==='/api/admin/events'||eventId){
+        if(!eventId&&request.method==='GET'){
+          if(!Number.isSafeInteger(Number(url.searchParams.get('offset')||0))||Number(url.searchParams.get('offset')||0)<0||!['','online','offline'].includes(url.searchParams.get('format')||''))return json({error:'Некорректный фильтр'},400,cors);
+          return json(await listEvents(env,url,true),200,cors);
+        }
+        if(request.method!==(eventId?'PUT':'POST'))return json({error:'Method not allowed'},405,cors);
+        const text=await request.text();if(text.length>16000)return json({error:'Too large'},413,cors);
+        let raw;try{raw=JSON.parse(text)}catch{return json({error:'Invalid JSON'},400,cors)}
+        try{validateEvent(raw)}catch(error){return json({error:error.message},400,cors)}
+        const event=await saveEvent(env,raw,eventId);
+        return event?json({event},eventId?200:201,cors):json({error:'Мероприятие не найдено'},404,cors);
+      }
+      if(request.method!=='GET')return json({error:'Method not allowed'},405,cors);
+      if(url.pathname==='/api/admin/stats')return json(await stats(env),200,cors);
+      const q=(url.searchParams.get('q')||'').trim().replace(/^@/,'').slice(0,100).toLowerCase();
+      const offset=Number(url.searchParams.get('offset')||0);const limit=20;
+      if(!Number.isSafeInteger(offset)||offset<0)return json({error:'Invalid offset'},400,cors);
+      const where="WHERE instr(lower(username),?) > 0 OR instr(CAST(id AS TEXT),?) > 0";
+      const total=await env.DB.prepare(`SELECT COUNT(*) AS n FROM users ${where}`).bind(q,q).first();
+      const rows=await env.DB.prepare(`SELECT id,first_name,username,last_seen FROM users ${where} ORDER BY last_seen DESC,id DESC LIMIT ? OFFSET ?`).bind(q,q,limit,offset).all();
+      const learners=await Promise.all(rows.results.map(async learner=>({...learner,progress:await getProgress(env,learner.id)})));
+      return json({learners,total:total.n,offset,limit},200,cors);
+    }
+    if(url.pathname==='/api/me'&&request.method==='GET'){
+      await saveUser(env,user);
+      return json({user,isAdmin:await claimAdmin(env,user),progress:await getProgress(env,user.id)},200,cors);
+    }
+    if(url.pathname==='/api/progress'&&request.method==='PUT'){
+      const text=await request.text();if(text.length>10000)return json({error:'Too large'},413,cors);let raw;try{raw=JSON.parse(text)}catch{return json({error:'Invalid JSON'},400,cors)}
+      if(!Array.isArray(raw?.completed)||!Array.isArray(raw?.passed))return json({error:'Invalid progress'},400,cors);
+      await saveUser(env,user);
+      const p=cleanProgress(raw,modules);const values=[...p.completed.map(id=>[id,'lesson']),...p.passed.map(id=>[id,'quiz'])];
+      if(values.length)await env.DB.batch(values.map(([id,kind])=>env.DB.prepare('INSERT OR IGNORE INTO progress (user_id,item_id,kind) VALUES (?,?,?)').bind(user.id,id,kind)));
+      return json({ok:true,progress:await getProgress(env,user.id)},200,cors);
+    }
+    return json({error:'Method not allowed'},405,cors);
+  }catch{return json({error:'Сервис временно недоступен'},503,cors);}
+}};

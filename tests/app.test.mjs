@@ -1,0 +1,163 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
+import { validateInitData } from '../server/auth.mjs';
+import worker from '../server/worker.mjs';
+import { cleanProgress,mergeProgress,markdown,safeURL } from '../public/lib.js';
+import { modules } from '../public/curriculum.js';
+const token='123:test-token-for-unit-tests';
+const now=Math.floor(Date.now()/1000);
+function signed({user={id:12345,first_name:'Test',username:'ArmadaCommunitySUPPORT'},time=now}={}){const data=new URLSearchParams({auth_date:String(time),user:JSON.stringify(user),query_id:'test-query'});const check=[...data].sort(([a],[b])=>a<b?-1:1).map(([k,v])=>`${k}=${v}`).join('\n');const secret=createHmac('sha256','WebAppData').update(token).digest();data.set('hash',createHmac('sha256',secret).update(check).digest('hex'));return data.toString();}
+function db(){const sql=new DatabaseSync(':memory:');for(const file of ['0001_init.sql','0002_events.sql'])sql.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'));return {prepare(query){let params=[];return {bind(...values){params=values;return this},async first(){return sql.prepare(query).get(...params)||null},async all(){return {results:sql.prepare(query).all(...params)}},async run(){return sql.prepare(query).run(...params)}}},async batch(statements){sql.exec('BEGIN');try{const results=[];for(const stmt of statements)results.push(await stmt.run());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}},close(){sql.close()}}}
+function environment(){return {DB:db(),BOT_TOKEN:token,APP_URL:'https://example.github.io/armada-academy/',ADMIN_USERNAME:'ArmadaCommunitySUPPORT',WEBHOOK_SECRET:'secret-webhook-value'}}
+const req=(path,method='GET',body,auth=signed())=>new Request('https://worker.example'+path,{method,headers:{Authorization:'tma '+auth,Origin:'https://example.github.io','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+test('Telegram signature accepts genuine initData and rejects tampering, duplicate keys, expiry and future timestamps',async()=>{
+  assert.equal((await validateInitData(signed(),token,now)).id,12345);
+  for(const raw of [signed().replace('Test','Other'),signed()+'&auth_date='+now,signed({time:now-86401}),signed({time:now+60})])await assert.rejects(validateInitData(raw,token,now));
+  await assert.rejects(validateInitData(signed(),'wrong-token',now));
+});
+test('all 24 lessons and 16 questions refer to complete course content',()=>{
+  assert.equal(modules.length,8);assert.equal(new Set(modules.flatMap(m=>m.lessons.map(l=>l.id))).size,24);
+  const refs=JSON.parse(readFileSync(new URL('../public/reference.json',import.meta.url),'utf8'));
+  for(const m of modules){assert.ok(refs[m.reference]);assert.equal(m.lessons.length,3);assert.equal(m.quiz.length,2);for(const q of m.quiz)assert.ok(q.options[q.correct]);}
+});
+test('progress sanitizes unknown ids and merges two devices without losing earlier completion',()=>{
+  assert.deepEqual(cleanProgress({completed:['ecosystem-1','ecosystem-1','hack'],passed:['invalid']},modules),{completed:['ecosystem-1'],passed:[]});
+  assert.deepEqual(mergeProgress({completed:['ecosystem-1'],passed:['ecosystem']},{completed:['ecosystem-2'],passed:[]},modules),{completed:['ecosystem-1','ecosystem-2'],passed:['ecosystem']});
+});
+test('reference renderer escapes HTML and blocks executable URLs',()=>{
+  assert.ok(markdown('<script>alert(1)</script>').includes('&lt;script&gt;'));
+  assert.equal(safeURL('javascript:alert(1)'), '');assert.equal(safeURL('http://evil.example'),'');
+  assert.ok(markdown('| A | B |\n| --- | --- |\n| 1 | 2 |').includes('<table>'));
+});
+test('API rejects spoofed identity, wrong origins and non-admin access',async()=>{
+  const env=environment();try{
+    assert.equal((await worker.fetch(req('/api/me','GET',null,'fake'),env)).status,401);
+    assert.equal((await worker.fetch(new Request('https://worker.example/api/config',{headers:{Origin:'https://evil.example'}}),env)).status,403);
+    assert.equal((await worker.fetch(req('/api/admin/stats'),env)).status,403);
+    assert.equal((await worker.fetch(req('/api/me'),env)).status,200);
+  }finally{env.DB.close()}
+});
+test('progress persists by verified user id and updates never erase another device data',async()=>{
+  const env=environment();try{
+    await worker.fetch(req('/api/me'),env);
+    await worker.fetch(req('/api/progress','PUT',{completed:['ecosystem-1'],passed:[]}),env);
+    await worker.fetch(req('/api/progress','PUT',{completed:['ecosystem-2'],passed:['ecosystem']}),env);
+    const me=await (await worker.fetch(req('/api/me'),env)).json();assert.deepEqual(new Set(me.progress.completed),new Set(['ecosystem-1','ecosystem-2']));assert.deepEqual(me.progress.passed,['ecosystem']);
+    const other=await (await worker.fetch(req('/api/me','GET',null,signed({user:{id:99,first_name:'Other'}})),env)).json();assert.equal(other.progress.completed.length,0);
+  }finally{env.DB.close()}
+});
+test('webhook requires secret, admin claim pins numeric id, unknown accounts cannot overwrite settings',async()=>{
+  const env=environment();const originalFetch=globalThis.fetch;const sent=[];globalThis.fetch=async(url,options)=>{sent.push(JSON.parse(options.body));return Response.json({ok:true,result:{message_id:1}})};
+  const webhook=(id,text,user={id:12345,username:'ArmadaCommunitySUPPORT'},secret=env.WEBHOOK_SECRET)=>new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':secret},body:JSON.stringify({update_id:id,message:{text,from:user,chat:{id:user.id,type:'private'}}})});
+  try{
+    assert.equal((await worker.fetch(webhook(1,'/claimadmin',undefined,'bad'),env)).status,401);
+    assert.equal((await worker.fetch(webhook(1,'/claimadmin'),env)).status,200);
+    assert.equal(await env.DB.prepare("SELECT value FROM settings WHERE key='admin_id:armadacommunitysupport'").first().then(x=>x.value),'12345');
+    await worker.fetch(webhook(2,'/setchannel https://t.me/armada_test'),env);
+    await worker.fetch(webhook(3,'/claimadmin',{id:99,username:'ArmadaCommunitySUPPORT'}),env);
+    await worker.fetch(webhook(4,'/setchannel https://t.me/evil',{id:99,username:'ArmadaCommunitySUPPORT'}),env);
+    assert.equal(await env.DB.prepare("SELECT value FROM settings WHERE key='channel_url'").first().then(x=>x.value),'https://t.me/armada_test');
+    const before=sent.length;await worker.fetch(webhook(4,'/setchannel https://t.me/evil',{id:99,username:'ArmadaCommunitySUPPORT'}),env);assert.equal(sent.length,before);
+    assert.equal((await worker.fetch(req('/api/admin/stats'),env)).status,200);
+  }finally{globalThis.fetch=originalFetch;env.DB.close()}
+});
+
+test('admin login checks signed identity, rejects legacy access and pins the designated account',async()=>{
+  const env=environment();try{
+    await env.DB.prepare("INSERT INTO settings (key,value) VALUES ('admin_id','77')").run();env.ADMIN_IDS='77';
+    const old=signed({user:{id:77,first_name:'Old admin',username:'GromovTeam'}});
+    assert.equal((await worker.fetch(req('/api/admin/claim','POST',null,old),env)).status,403);
+    assert.equal((await worker.fetch(req('/api/admin/learners','GET',null,old),env)).status,403);
+    assert.equal((await worker.fetch(req('/api/admin/claim','POST',null,'fake'),env)).status,401);
+    assert.equal((await worker.fetch(req('/api/admin/claim'),env)).status,405);
+    assert.equal((await worker.fetch(req('/api/admin/claim','POST'),env)).status,200);
+    assert.equal((await worker.fetch(req('/api/admin/claim','POST'),env)).status,200);
+    const recycled=signed({user:{id:99,first_name:'Other',username:'ArmadaCommunitySUPPORT'}});
+    assert.equal((await worker.fetch(req('/api/admin/claim','POST',null,recycled),env)).status,403);
+    assert.equal((await worker.fetch(req('/api/admin/learners','GET',null,recycled),env)).status,403);
+    const renamed=signed({user:{id:12345,first_name:'Admin',username:'newname'}});
+    assert.equal((await worker.fetch(req('/api/admin/stats','GET',null,renamed),env)).status,200);
+  }finally{env.DB.close()}
+});
+test('admin sees isolated learner progress, aggregate totals, bounded pages and literal search',async()=>{
+  const env=environment();try{
+    await worker.fetch(req('/api/admin/claim','POST'),env);
+    for(let i=1;i<=21;i++){
+      const auth=signed({user:{id:i,first_name:'Learner '+i,username:'student_'+i}});
+      assert.equal((await worker.fetch(req('/api/progress','PUT',{completed:i===1?['ecosystem-1','ecosystem-2']:[],passed:i===1?['ecosystem']:[]},auth),env)).status,200);
+    }
+    const stats=await (await worker.fetch(req('/api/admin/stats'),env)).json();assert.deepEqual(stats,{users:22,lessons:2,quizzes:1});
+    const first=await (await worker.fetch(req('/api/admin/learners'),env)).json();assert.equal(first.learners.length,20);assert.equal(first.total,22);
+    const second=await (await worker.fetch(req('/api/admin/learners?offset=20'),env)).json();assert.equal(second.learners.length,2);assert.equal(new Set([...first.learners,...second.learners].map(u=>u.id)).size,22);
+    const result=await (await worker.fetch(req('/api/admin/learners?q=%40STUDENT_1'),env)).json();const learner=result.learners.find(u=>u.id===1);assert.deepEqual(new Set(learner.progress.completed),new Set(['ecosystem-1','ecosystem-2']));assert.deepEqual(learner.progress.passed,['ecosystem']);assert.ok(learner.last_seen>0);
+    assert.equal((await (await worker.fetch(req('/api/admin/learners?q=%25'),env)).json()).total,0);
+    assert.equal((await worker.fetch(req('/api/admin/learners?offset=-1'),env)).status,400);
+    assert.equal((await worker.fetch(req('/api/admin/learners?offset=NaN'),env)).status,400);
+    const outsider=signed({user:{id:1,first_name:'Learner'}});assert.equal((await worker.fetch(req('/api/admin/learners','GET',null,outsider),env)).status,403);
+  }finally{env.DB.close()}
+});
+
+const sampleEvent=(overrides={})=>({title:'Встреча сообщества',description:'Обсудим обучение',format:'online',startsAt:'2030-01-20T15:00:00.000Z',location:'',joinUrl:'https://t.me/armada_meeting',published:false,...overrides});
+test('event cards escape untrusted text and management view is empty for non-admins',async()=>{
+  const {eventCard}=await import('../public/events.js');const {adminView}=await import('../public/admin.js');
+  const html=eventCard(sampleEvent({title:'<img src=x onerror=alert(1)>',description:'<script>bad()</script>',location:'<svg/onload=bad()>',joinUrl:'javascript:bad()'}));
+  assert.ok(html.includes('&lt;img'));assert.ok(!html.includes('<script>'));assert.ok(!html.includes('href="javascript:'));assert.equal(adminView({isAdmin:false}),'');
+});
+const publicRequest=path=>new Request('https://worker.example'+path);
+test('ordinary Telegram login grants management only to the pinned support account',async()=>{
+  const env=environment();try{
+    const member=signed({user:{id:99,first_name:'Member',username:'member'}});
+    assert.equal((await (await worker.fetch(req('/api/me','GET',null,member),env)).json()).isAdmin,false);
+    assert.equal((await (await worker.fetch(req('/api/me'),env)).json()).isAdmin,true);
+    const copy=signed({user:{id:88,first_name:'Copy',username:'ArmadaCommunitySUPPORT'}});
+    assert.equal((await (await worker.fetch(req('/api/me','GET',null,copy),env)).json()).isAdmin,false);
+  }finally{env.DB.close()}
+});
+test('registration link is public, editable only by admin and rejects unsafe URLs',async()=>{
+  const env=environment();try{
+    assert.equal((await (await worker.fetch(publicRequest('/api/config'),env)).json()).registrationUrl,'https://app.pulse-platform.io/register?ref=PLS44ED01DA');
+    const member=signed({user:{id:99,first_name:'Member'}});
+    assert.equal((await worker.fetch(req('/api/admin/settings','PUT',{registrationUrl:'https://example.com'},member),env)).status,403);
+    await worker.fetch(req('/api/me'),env);
+    for(const registrationUrl of ['javascript:alert(1)','http://example.com','https://user:pass@example.com',''])assert.equal((await worker.fetch(req('/api/admin/settings','PUT',{registrationUrl}),env)).status,400);
+    const registrationUrl='https://app.pulse-platform.io/register?ref=NEW123';
+    assert.equal((await worker.fetch(req('/api/admin/settings','PUT',{registrationUrl}),env)).status,200);
+    assert.equal((await (await worker.fetch(publicRequest('/api/config'),env)).json()).registrationUrl,registrationUrl);
+  }finally{env.DB.close()}
+});
+test('events support draft, publish, update and unpublish with admin-only writes',async()=>{
+  const env=environment();try{
+    const member=signed({user:{id:99,first_name:'Member'}});
+    assert.equal((await worker.fetch(req('/api/admin/events','POST',sampleEvent(),member),env)).status,403);
+    assert.equal((await worker.fetch(req('/api/admin/events','POST',sampleEvent(),'fake'),env)).status,401);
+    await worker.fetch(req('/api/me'),env);
+    const created=await worker.fetch(req('/api/admin/events','POST',sampleEvent()),env);assert.equal(created.status,201);const {event}=await created.json();
+    assert.equal((await (await worker.fetch(publicRequest('/api/events'),env)).json()).total,0);
+    assert.equal((await (await worker.fetch(req('/api/admin/events'),env)).json()).events[0].published,false);
+    const published=sampleEvent({published:true,title:'Открытая встреча'});
+    assert.equal((await worker.fetch(req('/api/admin/events/'+event.id,'PUT',published,member),env)).status,403);
+    assert.equal((await worker.fetch(req('/api/admin/events/'+event.id,'PUT',published),env)).status,200);
+    let listing=await (await worker.fetch(publicRequest('/api/events'),env)).json();assert.equal(listing.total,1);assert.equal(listing.events[0].title,'Открытая встреча');
+    const offline=sampleEvent({format:'offline',location:'Москва, ул. Тестовая, 1',joinUrl:'',published:true});
+    assert.equal((await worker.fetch(req('/api/admin/events','POST',offline),env)).status,201);
+    assert.equal((await (await worker.fetch(publicRequest('/api/events?format=offline'),env)).json()).total,1);
+    await worker.fetch(req('/api/admin/events/'+event.id,'PUT',sampleEvent()),env);
+    assert.equal((await (await worker.fetch(publicRequest('/api/events?format=online'),env)).json()).total,0);
+    assert.equal((await worker.fetch(req('/api/admin/events/00000000-0000-0000-0000-000000000000','PUT',published),env)).status,404);
+    assert.equal((await worker.fetch(req('/api/admin/events','GET',null,member),env)).status,403);
+  }finally{env.DB.close()}
+});
+test('event validation and paging reject malformed input and never leak drafts',async()=>{
+  const env=environment();try{
+    await worker.fetch(req('/api/me'),env);
+    for(const bad of [{title:''},{title:'x'.repeat(121)},{format:'other'},{startsAt:'tomorrow'},{startsAt:'2030-02-30T12:00:00.000Z'},{joinUrl:'javascript:alert(1)'},{joinUrl:''},{format:'offline',location:''},{published:'yes'}])assert.equal((await worker.fetch(req('/api/admin/events','POST',sampleEvent(bad)),env)).status,400);
+    for(let i=0;i<22;i++)await worker.fetch(req('/api/admin/events','POST',sampleEvent({title:'Event '+i,published:true})),env);
+    await worker.fetch(req('/api/admin/events','POST',sampleEvent({title:'Private draft'})),env);
+    const first=await (await worker.fetch(publicRequest('/api/events'),env)).json(),second=await (await worker.fetch(publicRequest('/api/events?offset=20'),env)).json();
+    assert.equal(first.total,22);assert.equal(first.events.length,20);assert.equal(second.events.length,2);assert.equal(new Set([...first.events,...second.events].map(e=>e.id)).size,22);
+    for(const query of ['offset=-1','offset=bad','format=unknown'])assert.equal((await worker.fetch(publicRequest('/api/events?'+query),env)).status,400);
+  }finally{env.DB.close()}
+});
