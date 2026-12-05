@@ -5,14 +5,16 @@
   "compatibility_date": "2026-01-01",
   "workers_dev": true,
   "vars": {
-    "APP_URL": "https://YOUR_GITHUB_USERNAME.github.io/armada-academy/",
+    "APP_URL": "https://dgan123.github.io/armada-academy/",
     "ADMIN_USERNAME": "ArmadaCommunitySUPPORT",
     "SUPPORT_USERNAME": "ArmadaCommunitySUPPORT"
   },
-  "d1_databases": [{
-    "binding": "DB",
-    "database_name": "armada-academy",
-    "database_id": "REPLACE_WITH_D1_DATABASE_ID",
-    "migrations_dir": "migrations"
-  }]
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "armada-academy",
+      "database_id": "85527a0b-0d8c-49d7-a84e-84f011501273",
+      "migrations_dir": "migrations"
+    }
+  ]
 }
