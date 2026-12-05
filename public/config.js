@@ -1,5 +1,5 @@
 window.ARMADA_CONFIG = {
-  apiBase: '',
+  apiBase: 'https://armada-academy-bot.goncharovdanyofc.workers.dev',
   registrationUrl: 'https://app.pulse-platform.io/register?ref=PLS44ED01DA',
   botUsername: 'armadacommunityhub_bot',
   supportUsername: 'ArmadaCommunitySUPPORT',
