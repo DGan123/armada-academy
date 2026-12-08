@@ -6,10 +6,17 @@
   "workers_dev": true,
   "vars": {
     "APP_URL": "https://dgan123.github.io/armada-academy/",
+    "ALLOW_ADMIN_BOOTSTRAP": "false",
+    "SECURITY_LIMITS_REQUIRED": "true",
     "ADMIN_USERNAME": "ArmadaCommunitySUPPORT",
     "ADDITIONAL_ADMIN_USERNAMES": "GromovTeam",
     "SUPPORT_USERNAME": "ArmadaCommunitySUPPORT"
   },
+  "ratelimits": [
+    {"name":"EDGE_LIMITER","namespace_id":"896382688101","simple":{"limit":600,"period":60}},
+    {"name":"USER_LIMITER","namespace_id":"896382688102","simple":{"limit":60,"period":60}},
+    {"name":"BOT_LIMITER","namespace_id":"896382688103","simple":{"limit":15,"period":60}}
+  ],
   "d1_databases": [{
     "binding": "DB",
     "database_name": "armada-academy",
