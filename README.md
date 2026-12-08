@@ -5,7 +5,7 @@
 - Приложение: https://dgan123.github.io/armada-academy/
 - Бот: https://t.me/armadacommunityhub_bot
 - API: https://armada-academy-bot.goncharovdanyofc.workers.dev
-- Назначенный администратор: @ArmadaCommunitySUPPORT. Первый подтверждённый Telegram-вход закрепляет доступ за числовым ID.
+- Назначенные администраторы: @ArmadaCommunitySUPPORT и @GromovTeam. Первый подтверждённый Telegram-вход каждого аккаунта закрепляет доступ за его числовым ID. Дополнительные аккаунты задаются через `ADDITIONAL_ADMIN_USERNAMES` (через запятую); удаление имени из конфигурации отзывает его доступ.
 
 ## Редактор содержимого
 
