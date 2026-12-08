@@ -4,6 +4,7 @@ import { cleanProgress } from '../public/lib.js';
 import { DEFAULT_REGISTRATION_URL, externalURL, validateEvent } from '../public/community-data.js';
 import { listEvents, saveEvent } from './events.mjs';
 import { publishedContent, editContent, uploadMedia, readMedia } from './content.mjs';
+import { sendVpnGuide } from './vpn.mjs';
 const json=(body,status=200,headers={})=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
 async function setting(env,key){return (await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first())?.value||'';}
 const adminNames=env=>[...new Set([env.ADMIN_USERNAME||'',...(env.ADDITIONAL_ADMIN_USERNAMES||'').split(',')].map(name=>name.trim().replace(/^@/,'').toLowerCase()).filter(Boolean))];
@@ -24,11 +25,19 @@ async function saveUser(env,user){await env.DB.prepare('INSERT INTO users (id,fi
 async function getProgress(env,id){const rows=await env.DB.prepare('SELECT item_id,kind FROM progress WHERE user_id = ?').bind(id).all();return cleanProgress({completed:rows.results.filter(r=>r.kind==='lesson').map(r=>r.item_id),passed:rows.results.filter(r=>r.kind==='quiz').map(r=>r.item_id)},modules);}
 async function stats(env){const users=await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first();const counts=await env.DB.prepare('SELECT kind, COUNT(*) AS n FROM progress GROUP BY kind').all();return {users:users.n,lessons:counts.results.find(r=>r.kind==='lesson')?.n||0,quizzes:counts.results.find(r=>r.kind==='quiz')?.n||0};}
 function telegramURL(value){try{const u=new URL(value);return u.protocol==='https:'&&u.hostname==='t.me'&&!u.username&&!u.password&&u.pathname.length>1?u.href:null}catch{return null}}
-export async function telegram(env,method,body){if(!env.BOT_TOKEN)throw new Error('Bot unavailable');const response=await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});const result=await response.json();if(!response.ok||!result.ok)throw new Error('Telegram API failed');return result.result;}
+export async function telegram(env,method,body){if(!env.BOT_TOKEN)throw new Error('Bot unavailable');const multipart=body instanceof FormData;const response=await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`,{method:'POST',...(multipart?{body}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),signal:AbortSignal.timeout(multipart?25000:10000)});const result=await response.json();if(!response.ok||!result.ok)throw new Error('Telegram API failed');return result.result;}
 async function botUpdate(update,env){
+  const callback=update.callback_query;
+  if(callback){
+    const chat=callback.message?.chat;
+    if(callback.data!=='vpn:guide'||chat?.type!=='private'||chat.id!==callback.from?.id)return;
+    await telegram(env,'answerCallbackQuery',{callback_query_id:callback.id});
+    await sendVpnGuide(env,chat.id,telegram);return;
+  }
   const msg=update.message;if(!msg||msg.chat?.type!=='private'||!msg.from||typeof msg.text!=='string')return;
   const [cmd,...args]=msg.text.trim().split(/\s+/);const command=cmd.split('@')[0].toLowerCase();const reply=(text,extra={})=>telegram(env,'sendMessage',{chat_id:msg.chat.id,text,...extra});
   if(command==='/id'){await reply(`Ваш Telegram ID: ${msg.from.id}`);return;}
+  if(command==='/vpn'){await sendVpnGuide(env,msg.chat.id,telegram);return;}
   if(command==='/claimadmin'){
     await reply(await claimAdmin(env,msg.from)?'Администратор привязан по числовому Telegram ID. Откройте академию → Мой прогресс → Управление. Команды: /admin, /setchannel https://t.me/…, /setchat https://t.me/…':'Нет доступа: аккаунт не назначен администратором или доступ уже привязан к другому Telegram ID.');return;
   }
@@ -41,7 +50,7 @@ async function botUpdate(update,env){
   if(['/start','/learn','/help'].includes(command)){
     const url=new URL(env.APP_URL);if(url.protocol!=='https:')throw new Error('Invalid app URL');
     if(command==='/start'&&args[0]==='admin')url.hash='/admin';
-    await reply('Добро пожаловать в Armada Academy!\n\n8 модулей, 24 коротких урока, тесты и библиотека по материалам Armada HUB. Учитесь в своём темпе.\n\n/learn — открыть обучение\n/id — ваш Telegram ID\n/help — помощь', {reply_markup:{inline_keyboard:[[{text:'Открыть академию',web_app:{url:url.href}}],[{text:'Личный кабинет Armada',url:'https://app.armadacommunity.com/ru/login'}],[{text:'Администратор',url:`https://t.me/${env.SUPPORT_USERNAME||'ArmadaCommunitySUPPORT'}`}]]}});
+    await reply('Добро пожаловать в Armada Academy!\n\n8 модулей, 24 коротких урока, тесты и библиотека по материалам Armada HUB. Учитесь в своём темпе.\n\n/learn — открыть обучение\n/id — ваш Telegram ID\n/help — помощь', {reply_markup:{inline_keyboard:[[{text:'Открыть академию',web_app:{url:url.href}}],[{text:'Личный кабинет Armada',url:'https://app.armadacommunity.com/ru/login'}],[{text:'VPN',callback_data:'vpn:guide'}],[{text:'Администратор',url:`https://t.me/${env.SUPPORT_USERNAME||'ArmadaCommunitySUPPORT'}`}]]}});
   }
 }
 export default {async fetch(request,env){
