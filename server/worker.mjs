@@ -6,6 +6,7 @@ import { listEvents, saveEvent } from './events.mjs';
 import { publishedContent, editContent, uploadMedia, readMedia } from './content.mjs';
 import { sendVpnGuide } from './vpn.mjs';
 const SUPPORT_LABEL='Есть вопросы или нужна помощь?';
+const BUY_CRYPTO_URL='https://www.bestchange.net/visa-mastercard-rub-to-tether-trc20.html';
 const SUPPORT_URL='https://t.me/ArmadaCommunitySUPPORT?text='+encodeURIComponent('Здравствуйте! У меня вопрос по Armada Community. Помогите, пожалуйста.');
 const json=(body,status=200,headers={})=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
 async function setting(env,key){return (await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first())?.value||'';}
@@ -45,6 +46,7 @@ async function botUpdate(update,env){
     await reply('Нажмите кнопку, чтобы открыть академию:',{reply_markup:{inline_keyboard:[[{text:'Открыть академию',web_app:{url:url.href}}]]}});return;
   }
   if(msg.text.trim().toLowerCase()==='личный кабинет armada'){await reply('Перейдите в личный кабинет Armada:',{reply_markup:{inline_keyboard:[[{text:'Личный кабинет Armada',url:'https://app.armadacommunity.com/ru/login'}]]}});return;}
+  if(msg.text.trim().toLowerCase()==='buy crypto'){await reply('BestChange\n'+BUY_CRYPTO_URL,{link_preview_options:{is_disabled:true},reply_markup:{inline_keyboard:[[{text:'Buy Crypto',url:BUY_CRYPTO_URL}]]}});return;}
   if(command==='/id'){await reply(`Ваш Telegram ID: ${msg.from.id}`);return;}
   if(command==='/vpn'||msg.text.trim().toLowerCase()==='vpn'){await sendVpnGuide(env,msg.chat.id,telegram);return;}
   if(command==='/claimadmin'){
@@ -59,8 +61,8 @@ async function botUpdate(update,env){
   if(['/start','/learn','/help'].includes(command)){
     const url=new URL(env.APP_URL);if(url.protocol!=='https:')throw new Error('Invalid app URL');
     if(command==='/start'&&args[0]==='admin')url.hash='/admin';
-    await reply('Добро пожаловать в Armada Academy!\n\n8 модулей, 24 коротких урока, тесты и библиотека по материалам Armada HUB. Учитесь в своём темпе.\n\n/start — все возможности бота\n/learn — открыть обучение\n/vpn — подключение к VPN\n/id — ваш Telegram ID\n/help — помощь', {reply_markup:{inline_keyboard:[[{text:'Открыть академию',web_app:{url:url.href}}],[{text:'Личный кабинет Armada',url:'https://app.armadacommunity.com/ru/login'}],[{text:'VPN',callback_data:'vpn:guide'}],[{text:SUPPORT_LABEL,url:SUPPORT_URL}]]}});
-    await reply('Выберите действие на клавиатуре. «Главное меню» снова покажет все возможности бота.',{reply_markup:{keyboard:[[{text:'Открыть академию'}],[{text:'Личный кабинет Armada'}],[{text:'VPN'},{text:'Главное меню'}],[{text:SUPPORT_LABEL}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false}});
+    await reply('Добро пожаловать в Armada Academy!\n\n8 модулей, 24 коротких урока, тесты и библиотека по материалам Armada HUB. Учитесь в своём темпе.\n\n/start — все возможности бота\n/learn — открыть обучение\n/vpn — подключение к VPN\n/id — ваш Telegram ID\n/help — помощь', {reply_markup:{inline_keyboard:[[{text:'Открыть академию',web_app:{url:url.href}}],[{text:'Личный кабинет Armada',url:'https://app.armadacommunity.com/ru/login'}],[{text:'VPN',callback_data:'vpn:guide'}],[{text:'Buy Crypto',url:BUY_CRYPTO_URL}],[{text:SUPPORT_LABEL,url:SUPPORT_URL}]]}});
+    await reply('Выберите действие на клавиатуре. «Главное меню» снова покажет все возможности бота.',{reply_markup:{keyboard:[[{text:'Открыть академию'}],[{text:'Личный кабинет Armada'}],[{text:'VPN'},{text:SUPPORT_LABEL}],[{text:'Buy Crypto'}],[{text:'Главное меню'}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false}});
   }
 }
 export default {async fetch(request,env){
