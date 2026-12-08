@@ -77,7 +77,10 @@ test('persistent MENU button repeats start options and stays available after use
     const start=structuredClone(sent);
     const supportLabel='Есть вопросы или нужна помощь?';
     assert.deepEqual(start[0].reply_markup.inline_keyboard.flat().map(b=>b.text),['Открыть академию','Личный кабинет Armada','VPN',supportLabel]);
-    assert.deepEqual(start[1].reply_markup,{keyboard:[[{text:'Главное меню'}],[{text:supportLabel}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false});
+    assert.deepEqual(start[1].reply_markup,{keyboard:[[{text:'Открыть академию'}],[{text:'Личный кабинет Armada'}],[{text:'VPN'},{text:'Главное меню'}],[{text:supportLabel}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false});
+    sent.length=0;await deliver(413,'Открыть академию');assert.equal(sent.length,1);assert.equal(sent[0].chat_id,51);assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[start[0].reply_markup.inline_keyboard[0][0]]]);
+    sent.length=0;await deliver(414,'Личный кабинет Armada');assert.equal(sent.length,1);assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[{text:'Личный кабинет Armada',url:'https://app.armadacommunity.com/ru/login'}]]);
+    sent.length=0;await deliver(415,'Открыть академию','group');await deliver(416,'Личный кабинет Armada','group');assert.equal(sent.length,0);
     const supportButton=start[0].reply_markup.inline_keyboard.at(-1)[0],supportURL=new URL(supportButton.url);
     assert.equal(supportURL.origin+supportURL.pathname,'https://t.me/ArmadaCommunitySUPPORT');
     assert.equal(supportURL.searchParams.get('text'),'Здравствуйте! У меня вопрос по Armada Community. Помогите, пожалуйста.');
@@ -124,6 +127,8 @@ test('VPN button sends original photo album and formatted guide only for private
     for(const body of [callback(503,{data:'unknown'}),callback(504,{message:{chat:{id:51,type:'group'}}}),callback(505,{from:{id:52}})])await deliver(body);
     assert.equal(sent.length,3);
     await deliver(message(506,'/vpn'));assert.deepEqual(sent.slice(3).map(x=>x.method),['sendMediaGroup','sendMessage']);
+    const beforeKeyboard=sent.length;await deliver(message(508,'VPN'));assert.deepEqual(sent.slice(beforeKeyboard).map(x=>x.method),['sendMediaGroup','sendMessage']);assert.deepEqual(sent.at(-1).body,guide);
+    const beforeGroup=sent.length;await deliver({update_id:509,message:{text:'VPN',from:{id:51},chat:{id:51,type:'group'}}});assert.equal(sent.length,beforeGroup);
     delete env.VPN_CONFIG_URL;await deliver(message(507,'/vpn'));
     assert.equal(sent.at(-1).method,'sendMessage');assert.ok(sent.at(-1).body.text.includes('скоро появится'));
     const config=await (await worker.fetch(new Request('https://worker.example/api/config'),env)).json();assert.ok(!JSON.stringify(config).includes('test-only-config'));
