@@ -6,14 +6,18 @@ import { listEvents, saveEvent } from './events.mjs';
 import { publishedContent, editContent, uploadMedia, readMedia } from './content.mjs';
 const json=(body,status=200,headers={})=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
 async function setting(env,key){return (await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first())?.value||'';}
-const adminName=env=>(env.ADMIN_USERNAME||'').replace(/^@/,'').toLowerCase();
-const adminKey=env=>`admin_id:${adminName(env)}`;
-async function isAdmin(env,user){return !!adminName(env)&&String(user.id)===await setting(env,adminKey(env));}
+const adminNames=env=>[...new Set([env.ADMIN_USERNAME||'',...(env.ADDITIONAL_ADMIN_USERNAMES||'').split(',')].map(name=>name.trim().replace(/^@/,'').toLowerCase()).filter(Boolean))];
+const adminKey=name=>`admin_id:${name}`;
+async function isAdmin(env,user){
+  for(const name of adminNames(env))if(String(user.id)===await setting(env,adminKey(name)))return true;
+  return false;
+}
 async function claimAdmin(env,user){
   if(await isAdmin(env,user))return true;
-  if(!adminName(env)||user.username?.toLowerCase()!==adminName(env))return false;
+  const name=user.username?.toLowerCase();
+  if(!name||!adminNames(env).includes(name))return false;
   // The first verified account is pinned permanently; username reuse cannot replace it.
-  await env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO NOTHING').bind(adminKey(env),String(user.id)).run();
+  await env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO NOTHING').bind(adminKey(name),String(user.id)).run();
   return isAdmin(env,user);
 }
 async function saveUser(env,user){await env.DB.prepare('INSERT INTO users (id,first_name,username,last_seen) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET first_name=excluded.first_name,username=excluded.username,last_seen=excluded.last_seen').bind(user.id,user.first_name,user.username||'',Date.now()).run();}
