@@ -77,7 +77,7 @@ test('persistent MENU button repeats start options and stays available after use
     const start=structuredClone(sent);
     const supportLabel='Есть вопросы или нужна помощь?';
     assert.deepEqual(start[0].reply_markup.inline_keyboard.flat().map(b=>b.text),['Открыть академию','Личный кабинет Armada','VPN','Buy Crypto',supportLabel]);
-    assert.deepEqual(start[1].reply_markup,{keyboard:[[{text:'Открыть академию'}],[{text:'Личный кабинет Armada'}],[{text:'VPN'},{text:supportLabel}],[{text:'Buy Crypto'}],[{text:'Главное меню'}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false});
+    assert.deepEqual(start[1].reply_markup,{keyboard:[[{text:'Открыть академию'}],[{text:'Личный кабинет Armada'}],[{text:'VPN'},{text:supportLabel}],[{text:'Buy Crypto'},{text:'Главное меню'}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false});
     const cryptoButton={text:'Buy Crypto',url:'https://www.bestchange.net/visa-mastercard-rub-to-tether-trc20.html'};
     assert.deepEqual(start[0].reply_markup.inline_keyboard.flat().find(b=>b.text==='Buy Crypto'),cryptoButton);
     sent.length=0;await deliver(417,'Buy Crypto');assert.equal(sent.length,1);assert.equal(sent[0].chat_id,51);assert.ok(sent[0].text.includes(cryptoButton.url));assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[cryptoButton]]);
