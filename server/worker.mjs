@@ -7,6 +7,18 @@ import { publishedContent, editContent, uploadMedia, readMedia } from './content
 import { sendVpnGuide } from './vpn.mjs';
 const SUPPORT_LABEL='💬 Поддержка';
 const BUY_CRYPTO_URL='https://www.bestchange.net/visa-mastercard-rub-to-tether-trc20.html';
+const BUY_CRYPTO_GUIDE=`Как купить криптовалюту через <a href="${BUY_CRYPTO_URL}"><b>BestChange</b></a>:
+
+1. <b>Подготовьте адрес кошелька</b> для нужной монеты и сети, например USDT в сети TRC20.
+2. <b>Выберите направление:</b> в «Отдаёте» — ваш банк или способ оплаты, в «Получаете» — криптовалюту и сеть.
+3. <b>Выберите обменник:</b> сравните курс, минимальную сумму, отзывы и открытые претензии.
+4. <b>Создайте заявку</b> на сайте обменника: укажите сумму и адрес кошелька, проверьте комиссии и условия.
+5. <b>Оплатите заявку</b> по указанным реквизитам. Сохраните чек и номер заявки.
+6. <b>Дождитесь поступления криптовалюты</b> на кошелёк.
+
+<b>Важно:</b> сеть в обменнике и кошельке должна совпадать. Никому не передавайте seed-фразу — секретные слова восстановления кошелька.
+
+Если возникнут вопросы, пишите в <a href="https://t.me/ArmadaCommunitySUPPORT"><b>поддержку Armada Community</b></a>.`;
 const SUPPORT_URL='https://t.me/ArmadaCommunitySUPPORT?text='+encodeURIComponent('Здравствуйте! У меня вопрос по Armada Community. Помогите, пожалуйста.');
 const json=(body,status=200,headers={})=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
 async function setting(env,key){return (await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first())?.value||'';}
@@ -47,7 +59,7 @@ async function botUpdate(update,env){
     await reply('Нажмите кнопку, чтобы открыть академию:',{reply_markup:{inline_keyboard:[[{text:'🎓 Открыть академию',web_app:{url:url.href}}]]}});return;
   }
   if(['личный кабинет armada','личный кабинет'].includes(input)){await reply('Перейдите в личный кабинет Armada:',{reply_markup:{inline_keyboard:[[{text:'👤 Личный кабинет',url:'https://app.armadacommunity.com/ru/login'}]]}});return;}
-  if(['buy crypto','купить крипту'].includes(input)){await reply('BestChange\n'+BUY_CRYPTO_URL,{link_preview_options:{is_disabled:true},reply_markup:{inline_keyboard:[[{text:'💳 Купить крипту',url:BUY_CRYPTO_URL}]]}});return;}
+  if(['buy crypto','купить крипту'].includes(input)){await reply(BUY_CRYPTO_GUIDE,{parse_mode:'HTML',link_preview_options:{is_disabled:true},reply_markup:{inline_keyboard:[[{text:'💳 Купить крипту',url:BUY_CRYPTO_URL}]]}});return;}
   if(command==='/id'){await reply(`Ваш Telegram ID: ${msg.from.id}`);return;}
   if(command==='/vpn'||input==='vpn'){await sendVpnGuide(env,msg.chat.id,telegram);return;}
   if(command==='/claimadmin'){
