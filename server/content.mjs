@@ -41,7 +41,7 @@ export async function uploadMedia(request,env){
   const png=bytes.length>=8&&[137,80,78,71,13,10,26,10].every((v,i)=>bytes[i]===v);
   const jpeg=bytes.length>=4&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255;
   const webp=bytes.length>=12&&new TextDecoder().decode(bytes.slice(0,4))==='RIFF'&&new TextDecoder().decode(bytes.slice(8,12))==='WEBP';
-  if(!({'image/png':png,'image/jpeg':jpeg,'image/webp':webp}[mime]))throw fail('Допустимы фотографии JPEG, PNG и WebP.');
+  if(!(mime==='image/png'&&png||mime==='image/jpeg'&&jpeg||mime==='image/webp'&&webp))throw fail('Допустимы фотографии JPEG, PNG и WebP.');
   let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.slice(i,i+8192));
   const id=crypto.randomUUID();await env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?)').bind('cms:asset:'+id,JSON.stringify({mime,base64:btoa(binary)})).run();
   return {url:new URL('/api/media/'+id,request.url).href};
