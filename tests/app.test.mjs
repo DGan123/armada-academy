@@ -67,6 +67,24 @@ test('webhook requires secret, admin claim pins numeric id, unknown accounts can
   }finally{globalThis.fetch=originalFetch;env.DB.close()}
 });
 
+test('persistent MENU button repeats start options and stays available after use',async()=>{
+  const env=environment(),originalFetch=globalThis.fetch,sent=[];
+  globalThis.fetch=async(url,options)=>{sent.push(JSON.parse(options.body));return Response.json({ok:true,result:{message_id:1}})};
+  const deliver=(id,text,type='private')=>worker.fetch(new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':env.WEBHOOK_SECRET},body:JSON.stringify({update_id:id,message:{text,from:{id:51},chat:{id:51,type}}})}),env);
+  try{
+    await deliver(401,'/start');
+    assert.equal(sent.length,2);
+    const start=structuredClone(sent);
+    assert.deepEqual(start[0].reply_markup.inline_keyboard.flat().map(b=>b.text),['Открыть академию','Личный кабинет Armada','VPN','Администратор']);
+    assert.deepEqual(start[1].reply_markup,{keyboard:[[{text:'МЕНЮ'}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false});
+    sent.length=0;await deliver(402,'МЕНЮ');assert.deepEqual(sent,start);
+    sent.length=0;await deliver(403,' меню ');assert.deepEqual(sent,start);
+    sent.length=0;await deliver(404,'МЕНЮ','group');assert.equal(sent.length,0);
+    await deliver(405,'МЕНЮ другое');assert.equal(sent.length,0);
+    await deliver(406,'/start admin');assert.ok(sent[0].reply_markup.inline_keyboard[0][0].web_app.url.endsWith('#/admin'));
+  }finally{globalThis.fetch=originalFetch;env.DB.close()}
+});
+
 test('VPN button sends original photo album and formatted guide only for private verified callbacks',async()=>{
   const env=environment();env.VPN_CONFIG_URL='https://vpn.example/s/test-only-config';
   const originalFetch=globalThis.fetch,sent=[];
