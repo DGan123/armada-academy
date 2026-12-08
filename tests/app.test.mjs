@@ -75,16 +75,16 @@ test('persistent MENU button repeats start options and stays available after use
     await deliver(401,'/start');
     assert.equal(sent.length,2);
     const start=structuredClone(sent);
-    const supportLabel='Есть вопросы или нужна помощь?';
-    assert.deepEqual(start[0].reply_markup.inline_keyboard.flat().map(b=>b.text),['Открыть академию','Личный кабинет Armada','VPN','Buy Crypto',supportLabel]);
-    assert.deepEqual(start[1].reply_markup,{keyboard:[[{text:'Открыть академию'}],[{text:'Личный кабинет Armada'}],[{text:'VPN'},{text:supportLabel}],[{text:'Buy Crypto'},{text:'Главное меню'}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false});
-    const cryptoButton={text:'Buy Crypto',url:'https://www.bestchange.net/visa-mastercard-rub-to-tether-trc20.html'};
-    assert.deepEqual(start[0].reply_markup.inline_keyboard.flat().find(b=>b.text==='Buy Crypto'),cryptoButton);
+    const supportLabel='💬 Поддержка';
+    assert.deepEqual(start[0].reply_markup.inline_keyboard.flat().map(b=>b.text),['🎓 Открыть академию','👤 Личный кабинет','🌐 VPN','💳 Купить крипту',supportLabel]);
+    assert.deepEqual(start[1].reply_markup,{keyboard:[[{text:'🎓 Академия'},{text:'👤 Личный кабинет'}],[{text:'🌐 VPN'},{text:supportLabel}],[{text:'💳 Купить крипту'},{text:'🏠 Главное меню'}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false});
+    const cryptoButton={text:'💳 Купить крипту',url:'https://www.bestchange.net/visa-mastercard-rub-to-tether-trc20.html'};
+    assert.deepEqual(start[0].reply_markup.inline_keyboard.flat().find(b=>b.text==='💳 Купить крипту'),cryptoButton);
     sent.length=0;await deliver(417,'Buy Crypto');assert.equal(sent.length,1);assert.equal(sent[0].chat_id,51);assert.ok(sent[0].text.includes(cryptoButton.url));assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[cryptoButton]]);
     sent.length=0;await deliver(418,' buy CRYPTO ');assert.equal(sent.length,1);assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[cryptoButton]]);
     sent.length=0;await deliver(419,'Buy Crypto','group');assert.equal(sent.length,0);
     sent.length=0;await deliver(413,'Открыть академию');assert.equal(sent.length,1);assert.equal(sent[0].chat_id,51);assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[start[0].reply_markup.inline_keyboard[0][0]]]);
-    sent.length=0;await deliver(414,'Личный кабинет Armada');assert.equal(sent.length,1);assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[{text:'Личный кабинет Armada',url:'https://app.armadacommunity.com/ru/login'}]]);
+    sent.length=0;await deliver(414,'Личный кабинет Armada');assert.equal(sent.length,1);assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[{text:'👤 Личный кабинет',url:'https://app.armadacommunity.com/ru/login'}]]);
     sent.length=0;await deliver(415,'Открыть академию','group');await deliver(416,'Личный кабинет Armada','group');assert.equal(sent.length,0);
     const supportButton=start[0].reply_markup.inline_keyboard.at(-1)[0],supportURL=new URL(supportButton.url);
     assert.equal(supportURL.origin+supportURL.pathname,'https://t.me/ArmadaCommunitySUPPORT');
@@ -99,6 +99,9 @@ test('persistent MENU button repeats start options and stays available after use
     sent.length=0;await deliver(404,'МЕНЮ','group');assert.equal(sent.length,0);
     await deliver(405,'МЕНЮ другое');assert.equal(sent.length,0);
     await deliver(412,'Главное меню другое');assert.equal(sent.length,0);
+    for(const [id,label,button] of [[420,'🎓 Академия',start[0].reply_markup.inline_keyboard[0][0]],[421,'👤 Личный кабинет',start[0].reply_markup.inline_keyboard[1][0]],[422,'💳 Купить крипту',cryptoButton],[423,'Есть вопросы или нужна помощь?',supportButton],[424,'💬 Поддержка',supportButton]]){sent.length=0;await deliver(id,label);assert.equal(sent.length,1);assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[button]]);}
+    sent.length=0;await deliver(425,'🏠 Главное меню');assert.deepEqual(sent,start);
+    sent.length=0;await deliver(426,'💳 Купить крипту','group');assert.equal(sent.length,0);
     await deliver(406,'/start admin');assert.ok(sent[0].reply_markup.inline_keyboard[0][0].web_app.url.endsWith('#/admin'));
   }finally{globalThis.fetch=originalFetch;env.DB.close()}
 });
@@ -112,7 +115,7 @@ test('VPN button sends original photo album and formatted guide only for private
   const deliver=(body,secret=env.WEBHOOK_SECRET)=>worker.fetch(new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':secret},body:JSON.stringify(body)}),env);
   try{
     await deliver(message(501,'/start'));
-    assert.ok(sent[0].body.reply_markup.inline_keyboard.flat().some(b=>b.text==='VPN'&&b.callback_data==='vpn:guide'));
+    assert.ok(sent[0].body.reply_markup.inline_keyboard.flat().some(b=>b.text==='🌐 VPN'&&b.callback_data==='vpn:guide'));
     sent.length=0;
     assert.equal((await deliver(callback(502),'wrong-secret')).status,401);assert.equal(sent.length,0);
     await deliver(callback(502));
@@ -134,6 +137,7 @@ test('VPN button sends original photo album and formatted guide only for private
     await deliver(message(506,'/vpn'));assert.deepEqual(sent.slice(3).map(x=>x.method),['sendMediaGroup','sendMessage']);
     const beforeKeyboard=sent.length;await deliver(message(508,'VPN'));assert.deepEqual(sent.slice(beforeKeyboard).map(x=>x.method),['sendMediaGroup','sendMessage']);assert.deepEqual(sent.at(-1).body,guide);
     const beforeGroup=sent.length;await deliver({update_id:509,message:{text:'VPN',from:{id:51},chat:{id:51,type:'group'}}});assert.equal(sent.length,beforeGroup);
+    const beforeEmoji=sent.length;await deliver(message(510,'🌐 VPN'));assert.deepEqual(sent.slice(beforeEmoji).map(x=>x.method),['sendMediaGroup','sendMessage']);assert.deepEqual(sent.at(-1).body,guide);
     delete env.VPN_CONFIG_URL;await deliver(message(507,'/vpn'));
     assert.equal(sent.at(-1).method,'sendMessage');assert.ok(sent.at(-1).body.text.includes('скоро появится'));
     const config=await (await worker.fetch(new Request('https://worker.example/api/config'),env)).json();assert.ok(!JSON.stringify(config).includes('test-only-config'));
