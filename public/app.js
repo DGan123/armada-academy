@@ -9,7 +9,7 @@ let renderedHash=null;
 function setDocuments(next){documents=next;modules=applyCurriculum(documents);glossary=documents['glossary:terms']?.terms||originalGlossary;}
 function referenceKey(title){return title==='Сравнение финансовых продуктов'?'reference:comparison':original.find(m=>m.reference===title)?'reference:'+original.find(m=>m.reference===title).id:null;}
 
-import { escapeHTML as esc, safeURL, markdown, cleanProgress, mergeProgress } from './lib.js';
+import { escapeHTML as esc, safeURL, markdown, cleanProgress, mergeProgress, routeParts } from './lib.js';
 const config=window.ARMADA_CONFIG||{};
 const tg=window.Telegram?.WebApp;
 const inTelegram=!!tg?.initData;
@@ -60,7 +60,7 @@ async function render(){
   const nextHash=location.hash;
   if(renderedHash!==null&&!confirmEditorLeave()){if(nextHash!==renderedHash)history.replaceState(null,'',renderedHash||'#/home');return}
   disposeEditor();renderedHash=nextHash;
-  const parts=(location.hash||'#/home').slice(2).split('/');const [requestedPage,id,lid]=parts;const page=['admin','manage'].includes(requestedPage)?(isAdmin?'manage':'profile'):requestedPage;const m=modules.find(m=>m.id===id);const main=document.querySelector('#main');shell(page);
+  const [requestedPage,id,lid]=routeParts(location.hash);const page=['admin','manage'].includes(requestedPage)?(isAdmin?'manage':'profile'):requestedPage;const m=modules.find(m=>m.id===id);const main=document.querySelector('#main');shell(page);
   let html;
   if(page==='home')html=home();else if(page==='courses')html=courses();else if(page==='module'&&m)html=moduleView(m);else if(page==='lesson'&&m&&m.lessons.some(l=>l.id===lid))html=lessonView(m,m.lessons.find(l=>l.id===lid));else if(page==='quiz'&&m)html=quizView(m);else if(page==='library')html=library();else if(page==='glossary')html=glossaryView();else if(page==='community')html=community();else if(page==='profile')html=profile();else if(page==='manage')html=adminView({isAdmin});else if(page==='events')html=eventsView();else if(page==='reference'){
     const route=location.hash;main.innerHTML='<div class="notice">Загрузка конспекта…</div>';
@@ -90,7 +90,7 @@ document.addEventListener('submit',event=>{
   const next=modules[modules.indexOf(m)+1];document.querySelector('#quiz-result').innerHTML=`<div class="result"><strong>${passed?'Отлично, тест пройден!':'Есть повод вернуться к урокам'}</strong><br>Верных ответов: ${score} из ${m.quiz.length}.${passed?`<br><a class="btn" style="margin-top:15px" href="${next?'#/module/'+next.id:'#/profile'}">${next?'Следующий модуль':'Мой прогресс'}</a>`:'<br>Прочитайте объяснения, измените ответы и попробуйте ещё раз.'}</div>`;document.querySelector('#quiz-result').scrollIntoView({block:'center',behavior:'smooth'});
 });
 window.addEventListener('hashchange',()=>{if(!booted)return;render();document.querySelector('#main').focus({preventScroll:true})});
-if(inTelegram){tg.ready();tg.expand();tg.setHeaderColor?.('#101116');tg.setBackgroundColor?.('#101116');tg.BackButton?.onClick(()=>{const parts=location.hash.slice(2).split('/');location.hash=parts[0]==='lesson'||parts[0]==='quiz'?`/module/${parts[1]}`:parts[0]==='module'?'/courses':['admin','manage'].includes(parts[0])?'/profile':'/library'});const safe=()=>{document.documentElement.style.setProperty('--safe-top',`${(tg.safeAreaInset?.top||0)+(tg.contentSafeAreaInset?.top||0)}px`);document.documentElement.style.setProperty('--safe-bottom',`${tg.safeAreaInset?.bottom||0}px`)};safe();tg.onEvent('safeAreaChanged',safe);tg.onEvent('contentSafeAreaChanged',safe);}
+if(inTelegram){tg.ready();tg.expand();tg.setHeaderColor?.('#101116');tg.setBackgroundColor?.('#101116');tg.BackButton?.onClick(()=>{const parts=routeParts(location.hash);location.hash=parts[0]==='lesson'||parts[0]==='quiz'?`/module/${parts[1]}`:parts[0]==='module'?'/courses':['admin','manage'].includes(parts[0])?'/profile':'/library'});const safe=()=>{document.documentElement.style.setProperty('--safe-top',`${(tg.safeAreaInset?.top||0)+(tg.contentSafeAreaInset?.top||0)}px`);document.documentElement.style.setProperty('--safe-bottom',`${tg.safeAreaInset?.bottom||0}px`)};safe();tg.onEvent('safeAreaChanged',safe);tg.onEvent('contentSafeAreaChanged',safe);}
 let booted=false;
 async function boot(){
   document.querySelector('#main').innerHTML='<div class="notice">Загрузка академии…</div>';
