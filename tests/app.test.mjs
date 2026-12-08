@@ -93,6 +93,15 @@ test('persistent MENU button repeats start options and stays available after use
     const cryptoButton={text:'💳 Купить крипту',url:'https://www.bestchange.net/visa-mastercard-rub-to-tether-trc20.html'};
     assert.deepEqual(start[0].reply_markup.inline_keyboard.flat().find(b=>b.text==='💳 Купить крипту'),cryptoButton);
     sent.length=0;await deliver(417,'Buy Crypto');assert.equal(sent.length,1);assert.equal(sent[0].chat_id,51);assert.ok(sent[0].text.includes(cryptoButton.url));assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[cryptoButton]]);
+    const cryptoGuide=sent[0];
+    assert.equal(cryptoGuide.parse_mode,'HTML');assert.equal(cryptoGuide.link_preview_options.is_disabled,true);
+    assert.deepEqual([...cryptoGuide.text.matchAll(/^([1-6])\. /gm)].map(m=>Number(m[1])),[1,2,3,4,5,6]);
+    assert.ok(cryptoGuide.text.includes('USDT в сети TRC20'));
+    assert.ok(cryptoGuide.text.includes('Никому не передавайте seed-фразу'));
+    assert.ok(cryptoGuide.text.includes('href="'+cryptoButton.url+'"'));
+    assert.ok(cryptoGuide.text.includes('href="https://t.me/ArmadaCommunitySUPPORT"'));
+    assert.ok(cryptoGuide.text.length<4096);
+    sent.length=0;await deliver(427,'💳 Купить крипту');assert.deepEqual(sent,[cryptoGuide]);
     sent.length=0;await deliver(418,' buy CRYPTO ');assert.equal(sent.length,1);assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[cryptoButton]]);
     sent.length=0;await deliver(419,'Buy Crypto','group');assert.equal(sent.length,0);
     sent.length=0;await deliver(413,'Открыть академию');assert.equal(sent.length,1);assert.equal(sent[0].chat_id,51);assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[start[0].reply_markup.inline_keyboard[0][0]]]);
