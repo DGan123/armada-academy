@@ -3,7 +3,7 @@ import { modules } from '../public/curriculum.js';
 import { cleanProgress } from '../public/lib.js';
 import { DEFAULT_REGISTRATION_URL, externalURL, validateEvent } from '../public/community-data.js';
 import { listEvents, saveEvent } from './events.mjs';
-import { publishedContent, editContent, uploadMedia, readMedia } from './content.mjs';
+import { publishedContent, editContent, uploadMedia, readMedia, boundedBody } from './content.mjs';
 import { sendVpnGuide } from './vpn.mjs';
 const SUPPORT_LABEL='💬 Поддержка';
 const BUY_CRYPTO_URL='https://www.bestchange.net/visa-mastercard-rub-to-tether-trc20.html';
@@ -20,7 +20,18 @@ const BUY_CRYPTO_GUIDE=`Как купить криптовалюту через 
 
 Если возникнут вопросы, пишите в <a href="https://t.me/ArmadaCommunitySUPPORT"><b>поддержку Armada Community</b></a>.`;
 const SUPPORT_URL='https://t.me/ArmadaCommunitySUPPORT?text='+encodeURIComponent('Здравствуйте! У меня вопрос по Armada Community. Помогите, пожалуйста.');
-const json=(body,status=200,headers={})=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
+const securityHeaders={'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'",'Strict-Transport-Security':'max-age=31536000'};
+const json=(body,status=200,headers={})=>new Response(JSON.stringify(body),{status,headers:{...securityHeaders,'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...headers}});
+async function readJSON(request,limit){
+  const bytes=await boundedBody(request,limit);
+  try{return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))}catch{throw Object.assign(new Error('Invalid JSON'),{status:400})}
+}
+async function withinLimit(env,name,key){
+  const limiter=env[name];
+  if(!limiter){if(env.SECURITY_LIMITS_REQUIRED==='true')throw new Error('Rate limiter unavailable');return true;}
+  return (await limiter.limit({key})).success===true;
+}
+const throttled=cors=>json({error:'Слишком много запросов. Подождите минуту и попробуйте снова.'},429,{...cors,'Retry-After':'60'});
 async function setting(env,key){return (await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first())?.value||'';}
 const adminNames=env=>[...new Set([env.ADMIN_USERNAME||'',...(env.ADDITIONAL_ADMIN_USERNAMES||'').split(',')].map(name=>name.trim().replace(/^@/,'').toLowerCase()).filter(Boolean))];
 const adminKey=name=>`admin_id:${name}`;
@@ -30,6 +41,8 @@ async function isAdmin(env,user){
 }
 async function claimAdmin(env,user){
   if(await isAdmin(env,user))return true;
+  // Initial enrollment is a deliberate maintenance operation, disabled in production.
+  if(env.ALLOW_ADMIN_BOOTSTRAP!=='true')return false;
   const name=user.username?.toLowerCase();
   if(!name||!adminNames(env).includes(name))return false;
   // The first verified account is pinned permanently; username reuse cannot replace it.
@@ -49,7 +62,7 @@ async function botUpdate(update,env){
     await telegram(env,'answerCallbackQuery',{callback_query_id:callback.id});
     await sendVpnGuide(env,chat.id,telegram);return;
   }
-  const msg=update.message;if(!msg||msg.chat?.type!=='private'||!msg.from||typeof msg.text!=='string')return;
+  const msg=update.message;if(!msg||msg.chat?.type!=='private'||!Number.isSafeInteger(msg.from?.id)||msg.from.id<=0||msg.chat.id!==msg.from.id||typeof msg.text!=='string')return;
   const input=msg.text.trim().replace(/^[🎓👤🌐💬💳🏠]\uFE0F?\s*/u,'').trim().toLowerCase();
   const [cmd,...args]=msg.text.trim().split(/\s+/);const command=['меню','главное меню'].includes(input)?'/start':cmd.split('@')[0].toLowerCase();const reply=(text,extra={})=>telegram(env,'sendMessage',{chat_id:msg.chat.id,text,...extra});
   if(['нужна помощь','есть вопросы или нужна помощь?','поддержка'].includes(input)){await reply('Есть вопросы или нужна помощь?\n\nОткройте чат поддержки. Сообщение будет заполнено — при необходимости дополните его и нажмите «Отправить».',{reply_markup:{inline_keyboard:[[{text:SUPPORT_LABEL,url:SUPPORT_URL}]]}});return;}
@@ -88,8 +101,12 @@ export default {async fetch(request,env){
     if(url.pathname==='/telegram/webhook'){
       if(request.method!=='POST')return json({error:'Method not allowed'},405);
       if(!secureEqual(request.headers.get('X-Telegram-Bot-Api-Secret-Token'),env.WEBHOOK_SECRET))return json({error:'Unauthorized'},401);
-      const body=await request.text();if(body.length>65536)return json({error:'Too large'},413);let update;try{update=JSON.parse(body)}catch{return json({error:'Invalid JSON'},400)}
-      if(!Number.isSafeInteger(update.update_id))return json({error:'Invalid update'},400);
+      const update=await readJSON(request,65536);
+      if(!update||typeof update!=='object'||Array.isArray(update)||!Number.isSafeInteger(update.update_id)||update.update_id<0)return json({error:'Invalid update'},400);
+      const actor=update.message?.from?.id??update.callback_query?.from?.id;
+      // Only trust the actor after verifying Telegram's webhook secret. Acknowledge spam
+      // without sending a reply, so Telegram does not retry and amplify the flood.
+      if(Number.isSafeInteger(actor)&&actor>0&&!await withinLimit(env,'BOT_LIMITER','bot:'+actor))return json({ok:true});
       // Completed updates are skipped. Failed delivery remains retryable by Telegram.
       if(await env.DB.prepare('SELECT update_id FROM bot_updates WHERE update_id = ?').bind(update.update_id).first())return json({ok:true});
       await botUpdate(update,env);
@@ -97,10 +114,13 @@ export default {async fetch(request,env){
       await env.DB.prepare('DELETE FROM bot_updates WHERE created_at < ?').bind(Date.now()-7*86400000).run();
       return json({ok:true});
     }
+    // Cloudflare supplies this header; never use caller-supplied forwarding headers.
+    const ip=request.headers.get('CF-Connecting-IP');
+    if(url.pathname.startsWith('/api/')&&ip&&!await withinLimit(env,'EDGE_LIMITER','ip:'+ip))return throttled(cors);
     if(url.pathname==='/api/config'&&request.method==='GET')return json({channelUrl:await setting(env,'channel_url'),chatUrl:await setting(env,'chat_url'),registrationUrl:await setting(env,'registration_url')||DEFAULT_REGISTRATION_URL},200,cors);
     if(url.pathname==='/api/content')return request.method==='GET'?json(await publishedContent(env),200,cors):json({error:'Method not allowed'},405,cors);
     const mediaId=url.pathname.match(/^\/api\/media\/([a-f0-9-]{36})$/)?.[1];
-    if(mediaId)return request.method==='GET'?await readMedia(env,mediaId,cors):json({error:'Method not allowed'},405,cors);
+    if(mediaId)return request.method==='GET'?await readMedia(env,mediaId,{...securityHeaders,...cors}):json({error:'Method not allowed'},405,cors);
     const eventId=url.pathname.match(/^\/api\/admin\/events\/([a-f0-9-]{36})$/)?.[1];
     if(url.pathname==='/api/events'){
       if(request.method!=='GET')return json({error:'Method not allowed'},405,cors);
@@ -109,6 +129,7 @@ export default {async fetch(request,env){
     }
     if(!eventId&&!['/api/me','/api/progress','/api/admin/claim','/api/admin/stats','/api/admin/learners','/api/admin/settings','/api/admin/events','/api/admin/content','/api/admin/media'].includes(url.pathname))return json({error:'Not found'},404,cors);
     let user;try{const auth=request.headers.get('Authorization')||'';if(!auth.startsWith('tma '))throw new Error();user=await validateInitData(auth.slice(4),env.BOT_TOKEN)}catch{return json({error:'Откройте приложение заново через Telegram'},401,cors)}
+    if(!await withinLimit(env,'USER_LIMITER','user:'+user.id))return throttled(cors);
     if(url.pathname==='/api/admin/claim'){
       if(request.method!=='POST')return json({error:'Method not allowed'},405,cors);
       if(!await claimAdmin(env,user))return json({error:'Доступ разрешён только назначенному Telegram-аккаунту администратора.'},403,cors);
@@ -122,8 +143,7 @@ export default {async fetch(request,env){
       if(url.pathname==='/api/admin/settings'){
         if(request.method==='GET')return json({registrationUrl:await setting(env,'registration_url')||DEFAULT_REGISTRATION_URL},200,cors);
         if(request.method!=='PUT')return json({error:'Method not allowed'},405,cors);
-        const text=await request.text();if(text.length>5000)return json({error:'Too large'},413,cors);
-        let raw;try{raw=JSON.parse(text)}catch{return json({error:'Invalid JSON'},400,cors)}
+        const raw=await readJSON(request,5000);
         const registrationUrl=externalURL(raw?.registrationUrl);
         if(!registrationUrl)return json({error:'Укажите действующую ссылку https:// без логина и пароля.'},400,cors);
         await env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind('registration_url',registrationUrl).run();
@@ -135,8 +155,7 @@ export default {async fetch(request,env){
           return json(await listEvents(env,url,true),200,cors);
         }
         if(request.method!==(eventId?'PUT':'POST'))return json({error:'Method not allowed'},405,cors);
-        const text=await request.text();if(text.length>16000)return json({error:'Too large'},413,cors);
-        let raw;try{raw=JSON.parse(text)}catch{return json({error:'Invalid JSON'},400,cors)}
+        const raw=await readJSON(request,32000);
         try{validateEvent(raw)}catch(error){return json({error:error.message},400,cors)}
         const event=await saveEvent(env,raw,eventId);
         return event?json({event},eventId?200:201,cors):json({error:'Мероприятие не найдено'},404,cors);
@@ -157,7 +176,7 @@ export default {async fetch(request,env){
       return json({user,isAdmin:await claimAdmin(env,user),progress:await getProgress(env,user.id)},200,cors);
     }
     if(url.pathname==='/api/progress'&&request.method==='PUT'){
-      const text=await request.text();if(text.length>10000)return json({error:'Too large'},413,cors);let raw;try{raw=JSON.parse(text)}catch{return json({error:'Invalid JSON'},400,cors)}
+      const raw=await readJSON(request,10000);
       if(!Array.isArray(raw?.completed)||!Array.isArray(raw?.passed))return json({error:'Invalid progress'},400,cors);
       await saveUser(env,user);
       const p=cleanProgress(raw,modules);const values=[...p.completed.map(id=>[id,'lesson']),...p.passed.map(id=>[id,'quiz'])];
@@ -165,5 +184,5 @@ export default {async fetch(request,env){
       return json({ok:true,progress:await getProgress(env,user.id)},200,cors);
     }
     return json({error:'Method not allowed'},405,cors);
-  }catch{return json({error:'Сервис временно недоступен'},503,cors);}
+  }catch(error){if([400,413].includes(error.status))return json({error:error.status===413?'Файл или текст слишком большой':'Некорректный JSON'},error.status,cors);return json({error:'Сервис временно недоступен'},503,cors);}
 }};
