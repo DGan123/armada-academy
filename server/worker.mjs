@@ -5,6 +5,8 @@ import { DEFAULT_REGISTRATION_URL, externalURL, validateEvent } from '../public/
 import { listEvents, saveEvent } from './events.mjs';
 import { publishedContent, editContent, uploadMedia, readMedia } from './content.mjs';
 import { sendVpnGuide } from './vpn.mjs';
+const SUPPORT_LABEL='Есть вопросы или нужна помощь?';
+const SUPPORT_URL='https://t.me/ArmadaCommunitySUPPORT?text='+encodeURIComponent('Здравствуйте! У меня вопрос по Armada Community. Помогите, пожалуйста.');
 const json=(body,status=200,headers={})=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
 async function setting(env,key){return (await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first())?.value||'';}
 const adminNames=env=>[...new Set([env.ADMIN_USERNAME||'',...(env.ADDITIONAL_ADMIN_USERNAMES||'').split(',')].map(name=>name.trim().replace(/^@/,'').toLowerCase()).filter(Boolean))];
@@ -35,7 +37,8 @@ async function botUpdate(update,env){
     await sendVpnGuide(env,chat.id,telegram);return;
   }
   const msg=update.message;if(!msg||msg.chat?.type!=='private'||!msg.from||typeof msg.text!=='string')return;
-  const [cmd,...args]=msg.text.trim().split(/\s+/);const command=msg.text.trim().toUpperCase()==='МЕНЮ'?'/start':cmd.split('@')[0].toLowerCase();const reply=(text,extra={})=>telegram(env,'sendMessage',{chat_id:msg.chat.id,text,...extra});
+  const [cmd,...args]=msg.text.trim().split(/\s+/);const command=['меню','главное меню'].includes(msg.text.trim().toLowerCase())?'/start':cmd.split('@')[0].toLowerCase();const reply=(text,extra={})=>telegram(env,'sendMessage',{chat_id:msg.chat.id,text,...extra});
+  if(['нужна помощь',SUPPORT_LABEL.toLowerCase()].includes(msg.text.trim().toLowerCase())){await reply('Откройте чат поддержки. Сообщение будет заполнено — при необходимости дополните его и нажмите «Отправить».',{reply_markup:{inline_keyboard:[[{text:SUPPORT_LABEL,url:SUPPORT_URL}]]}});return;}
   if(command==='/id'){await reply(`Ваш Telegram ID: ${msg.from.id}`);return;}
   if(command==='/vpn'){await sendVpnGuide(env,msg.chat.id,telegram);return;}
   if(command==='/claimadmin'){
@@ -50,8 +53,8 @@ async function botUpdate(update,env){
   if(['/start','/learn','/help'].includes(command)){
     const url=new URL(env.APP_URL);if(url.protocol!=='https:')throw new Error('Invalid app URL');
     if(command==='/start'&&args[0]==='admin')url.hash='/admin';
-    await reply('Добро пожаловать в Armada Academy!\n\n8 модулей, 24 коротких урока, тесты и библиотека по материалам Armada HUB. Учитесь в своём темпе.\n\n/start — все возможности бота\n/learn — открыть обучение\n/vpn — подключение к VPN\n/id — ваш Telegram ID\n/help — помощь', {reply_markup:{inline_keyboard:[[{text:'Открыть академию',web_app:{url:url.href}}],[{text:'Личный кабинет Armada',url:'https://app.armadacommunity.com/ru/login'}],[{text:'VPN',callback_data:'vpn:guide'}],[{text:'Администратор',url:`https://t.me/${env.SUPPORT_USERNAME||'ArmadaCommunitySUPPORT'}`}]]}});
-    await reply('Нажмите «МЕНЮ», чтобы снова увидеть все возможности бота.',{reply_markup:{keyboard:[[{text:'МЕНЮ'}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false}});
+    await reply('Добро пожаловать в Armada Academy!\n\n8 модулей, 24 коротких урока, тесты и библиотека по материалам Armada HUB. Учитесь в своём темпе.\n\n/start — все возможности бота\n/learn — открыть обучение\n/vpn — подключение к VPN\n/id — ваш Telegram ID\n/help — помощь', {reply_markup:{inline_keyboard:[[{text:'Открыть академию',web_app:{url:url.href}}],[{text:'Личный кабинет Armada',url:'https://app.armadacommunity.com/ru/login'}],[{text:'VPN',callback_data:'vpn:guide'}],[{text:SUPPORT_LABEL,url:SUPPORT_URL}]]}});
+    await reply('Нажмите «Главное меню», чтобы снова увидеть все возможности бота.',{reply_markup:{keyboard:[[{text:'Главное меню'}],[{text:SUPPORT_LABEL}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false}});
   }
 }
 export default {async fetch(request,env){
