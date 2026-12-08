@@ -1,4 +1,9 @@
 export const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+export function routeParts(hash='') {
+  // Telegram adds launch parameters to the fragment; only #/ denotes an app route.
+  const route=hash.startsWith('#/')?hash.slice(2).split(/[?&]/,1)[0]:'';
+  return route?route.split('/'):['home'];
+}
 export function safeURL(value) { try { const u=new URL(value); return u.protocol==='https:' ? u.href : ''; } catch { return ''; } }
 export function inline(text) {
   return escapeHTML(text).replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,(_,label,url)=> { const safe=safeURL(url.replace(/&amp;/g,'&')); return safe ? `<a href="${escapeHTML(safe)}" target="_blank" rel="noopener noreferrer">${label}</a>` : label; }).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');
