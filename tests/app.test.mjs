@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { validateInitData } from '../server/auth.mjs';
 import worker from '../server/worker.mjs';
-import { cleanProgress,mergeProgress,markdown,safeURL } from '../public/lib.js';
+import { cleanProgress,mergeProgress,markdown,safeURL,routeParts } from '../public/lib.js';
 import { modules } from '../public/curriculum.js';
 import { contentCatalog, defaultContent, validateContent, contentHTML, applyCurriculum } from '../public/content-model.js';
 import { vpnImages } from '../server/vpn-images.mjs';
@@ -24,6 +24,18 @@ test('all 24 lessons and 16 questions refer to complete course content',()=>{
   assert.equal(modules.length,8);assert.equal(new Set(modules.flatMap(m=>m.lessons.map(l=>l.id))).size,24);
   const refs=JSON.parse(readFileSync(new URL('../public/reference.json',import.meta.url),'utf8'));
   for(const m of modules){assert.ok(refs[m.reference]);assert.equal(m.lessons.length,3);assert.equal(m.quiz.length,2);for(const q of m.quiz)assert.ok(q.options[q.correct]);}
+});
+
+test('Telegram launch fragments open home while explicit learning and admin routes remain intact',()=>{
+  for(const hash of ['', '#', '#/', '#tgWebAppVersion=8.0&tgWebAppPlatform=android', '#tgWebAppData=user%3Ddemo%26hash%3Dexample&tgWebAppThemeParams=%7B%7D', '#/?tgWebAppVersion=8.0'])assert.deepEqual(routeParts(hash),['home']);
+  for(const suffix of ['', '?tgWebAppVersion=8.0&tgWebAppPlatform=android', '&tgWebAppData=example']){
+    assert.deepEqual(routeParts('#/home'+suffix),['home']);
+    assert.deepEqual(routeParts('#/lesson/ecosystem/ecosystem-1'+suffix),['lesson','ecosystem','ecosystem-1']);
+    assert.deepEqual(routeParts('#/admin'+suffix),['admin']);
+    assert.deepEqual(routeParts('#/manage/page%3Ahome'+suffix),['manage','page%3Ahome']);
+  }
+  const title=encodeURIComponent('Вопросы & ответы');assert.deepEqual(routeParts('#/reference/'+title+'?tgWebAppVersion=8.0'),['reference',title]);
+  assert.deepEqual(routeParts('#/unknown'),['unknown']);
 });
 test('progress sanitizes unknown ids and merges two devices without losing earlier completion',()=>{
   assert.deepEqual(cleanProgress({completed:['ecosystem-1','ecosystem-1','hack'],passed:['invalid']},modules),{completed:['ecosystem-1'],passed:[]});
