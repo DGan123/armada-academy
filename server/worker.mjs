@@ -37,7 +37,7 @@ async function botUpdate(update,env){
   if(['/start','/learn','/help'].includes(command)){
     const url=new URL(env.APP_URL);if(url.protocol!=='https:')throw new Error('Invalid app URL');
     if(command==='/start'&&args[0]==='admin')url.hash='/admin';
-    await reply('Добро пожаловать в Armada Academy!\n\n8 модулей, 24 коротких урока, тесты и библиотека по материалам Armada HUB. Учитесь в своём темпе.\n\n/learn — открыть обучение\n/id — ваш Telegram ID\n/help — помощь', {reply_markup:{inline_keyboard:[[{text:'Открыть академию',web_app:{url:url.href}}],[{text:'Администратор',url:`https://t.me/${env.SUPPORT_USERNAME||'ArmadaCommunitySUPPORT'}`}]]}});
+    await reply('Добро пожаловать в Armada Academy!\n\n8 модулей, 24 коротких урока, тесты и библиотека по материалам Armada HUB. Учитесь в своём темпе.\n\n/learn — открыть обучение\n/id — ваш Telegram ID\n/help — помощь', {reply_markup:{inline_keyboard:[[{text:'Открыть академию',web_app:{url:url.href}}],[{text:'Личный кабинет Armada',url:'https://app.armadacommunity.com/ru/login'}],[{text:'Администратор',url:`https://t.me/${env.SUPPORT_USERNAME||'ArmadaCommunitySUPPORT'}`}]]}});
   }
 }
 export default {async fetch(request,env){
