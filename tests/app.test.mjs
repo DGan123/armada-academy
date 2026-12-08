@@ -76,8 +76,13 @@ test('persistent MENU button repeats start options and stays available after use
     assert.equal(sent.length,2);
     const start=structuredClone(sent);
     const supportLabel='Есть вопросы или нужна помощь?';
-    assert.deepEqual(start[0].reply_markup.inline_keyboard.flat().map(b=>b.text),['Открыть академию','Личный кабинет Armada','VPN',supportLabel]);
-    assert.deepEqual(start[1].reply_markup,{keyboard:[[{text:'Открыть академию'}],[{text:'Личный кабинет Armada'}],[{text:'VPN'},{text:'Главное меню'}],[{text:supportLabel}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false});
+    assert.deepEqual(start[0].reply_markup.inline_keyboard.flat().map(b=>b.text),['Открыть академию','Личный кабинет Armada','VPN','Buy Crypto',supportLabel]);
+    assert.deepEqual(start[1].reply_markup,{keyboard:[[{text:'Открыть академию'}],[{text:'Личный кабинет Armada'}],[{text:'VPN'},{text:supportLabel}],[{text:'Buy Crypto'}],[{text:'Главное меню'}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false});
+    const cryptoButton={text:'Buy Crypto',url:'https://www.bestchange.net/visa-mastercard-rub-to-tether-trc20.html'};
+    assert.deepEqual(start[0].reply_markup.inline_keyboard.flat().find(b=>b.text==='Buy Crypto'),cryptoButton);
+    sent.length=0;await deliver(417,'Buy Crypto');assert.equal(sent.length,1);assert.equal(sent[0].chat_id,51);assert.ok(sent[0].text.includes(cryptoButton.url));assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[cryptoButton]]);
+    sent.length=0;await deliver(418,' buy CRYPTO ');assert.equal(sent.length,1);assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[cryptoButton]]);
+    sent.length=0;await deliver(419,'Buy Crypto','group');assert.equal(sent.length,0);
     sent.length=0;await deliver(413,'Открыть академию');assert.equal(sent.length,1);assert.equal(sent[0].chat_id,51);assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[start[0].reply_markup.inline_keyboard[0][0]]]);
     sent.length=0;await deliver(414,'Личный кабинет Armada');assert.equal(sent.length,1);assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[{text:'Личный кабинет Armada',url:'https://app.armadacommunity.com/ru/login'}]]);
     sent.length=0;await deliver(415,'Открыть академию','group');await deliver(416,'Личный кабинет Armada','group');assert.equal(sent.length,0);
