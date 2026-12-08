@@ -8,3 +8,6 @@
 @media(max-width:560px){.hero h2{font-size:28px;max-width:290px;letter-spacing:-1.1px}.brand-name{font-size:14px}}
 
 .profile-hero .avatar{flex:0 0 68px;aspect-ratio:1;border-radius:50%}.profile-hero>div:last-child{min-width:0;overflow-wrap:anywhere}
+
+.card-top{gap:8px;flex-wrap:wrap}.card-top .module-icon{flex-shrink:0}.card-top .card-tag{min-width:0;max-width:100%;margin-left:auto;text-align:right;overflow-wrap:anywhere}
+.module-card{min-width:0;overflow-wrap:anywhere}
