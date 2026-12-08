@@ -3,6 +3,7 @@ import { modules } from '../public/curriculum.js';
 import { cleanProgress } from '../public/lib.js';
 import { DEFAULT_REGISTRATION_URL, externalURL, validateEvent } from '../public/community-data.js';
 import { listEvents, saveEvent } from './events.mjs';
+import { publishedContent, editContent, uploadMedia, readMedia } from './content.mjs';
 const json=(body,status=200,headers={})=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
 async function setting(env,key){return (await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first())?.value||'';}
 const adminName=env=>(env.ADMIN_USERNAME||'').replace(/^@/,'').toLowerCase();
@@ -59,13 +60,16 @@ export default {async fetch(request,env){
       return json({ok:true});
     }
     if(url.pathname==='/api/config'&&request.method==='GET')return json({channelUrl:await setting(env,'channel_url'),chatUrl:await setting(env,'chat_url'),registrationUrl:await setting(env,'registration_url')||DEFAULT_REGISTRATION_URL},200,cors);
+    if(url.pathname==='/api/content')return request.method==='GET'?json(await publishedContent(env),200,cors):json({error:'Method not allowed'},405,cors);
+    const mediaId=url.pathname.match(/^\/api\/media\/([a-f0-9-]{36})$/)?.[1];
+    if(mediaId)return request.method==='GET'?await readMedia(env,mediaId,cors):json({error:'Method not allowed'},405,cors);
     const eventId=url.pathname.match(/^\/api\/admin\/events\/([a-f0-9-]{36})$/)?.[1];
     if(url.pathname==='/api/events'){
       if(request.method!=='GET')return json({error:'Method not allowed'},405,cors);
       if(!Number.isSafeInteger(Number(url.searchParams.get('offset')||0))||Number(url.searchParams.get('offset')||0)<0||!['','online','offline'].includes(url.searchParams.get('format')||''))return json({error:'Некорректный фильтр'},400,cors);
       return json(await listEvents(env,url),200,cors);
     }
-    if(!eventId&&!['/api/me','/api/progress','/api/admin/claim','/api/admin/stats','/api/admin/learners','/api/admin/settings','/api/admin/events'].includes(url.pathname))return json({error:'Not found'},404,cors);
+    if(!eventId&&!['/api/me','/api/progress','/api/admin/claim','/api/admin/stats','/api/admin/learners','/api/admin/settings','/api/admin/events','/api/admin/content','/api/admin/media'].includes(url.pathname))return json({error:'Not found'},404,cors);
     let user;try{const auth=request.headers.get('Authorization')||'';if(!auth.startsWith('tma '))throw new Error();user=await validateInitData(auth.slice(4),env.BOT_TOKEN)}catch{return json({error:'Откройте приложение заново через Telegram'},401,cors)}
     if(url.pathname==='/api/admin/claim'){
       if(request.method!=='POST')return json({error:'Method not allowed'},405,cors);
@@ -74,6 +78,9 @@ export default {async fetch(request,env){
     }
     if(url.pathname.startsWith('/api/admin/')){
       if(!await isAdmin(env,user))return json({error:'Forbidden'},403,cors);
+      if(['/api/admin/content','/api/admin/media'].includes(url.pathname)){
+        try{return json(await (url.pathname==='/api/admin/content'?editContent(request,env):uploadMedia(request,env)),200,cors)}catch(error){if(error.status)return json({error:error.message},error.status,cors);throw error}
+      }
       if(url.pathname==='/api/admin/settings'){
         if(request.method==='GET')return json({registrationUrl:await setting(env,'registration_url')||DEFAULT_REGISTRATION_URL},200,cors);
         if(request.method!=='PUT')return json({error:'Method not allowed'},405,cors);
