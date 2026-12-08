@@ -62,7 +62,7 @@ async function botUpdate(update,env){
     const url=new URL(env.APP_URL);if(url.protocol!=='https:')throw new Error('Invalid app URL');
     if(command==='/start'&&args[0]==='admin')url.hash='/admin';
     await reply('Добро пожаловать в Armada Academy!\n\n8 модулей, 24 коротких урока, тесты и библиотека по материалам Armada HUB. Учитесь в своём темпе.\n\n/start — все возможности бота\n/learn — открыть обучение\n/vpn — подключение к VPN\n/id — ваш Telegram ID\n/help — помощь', {reply_markup:{inline_keyboard:[[{text:'Открыть академию',web_app:{url:url.href}}],[{text:'Личный кабинет Armada',url:'https://app.armadacommunity.com/ru/login'}],[{text:'VPN',callback_data:'vpn:guide'}],[{text:'Buy Crypto',url:BUY_CRYPTO_URL}],[{text:SUPPORT_LABEL,url:SUPPORT_URL}]]}});
-    await reply('Выберите действие на клавиатуре. «Главное меню» снова покажет все возможности бота.',{reply_markup:{keyboard:[[{text:'Открыть академию'}],[{text:'Личный кабинет Armada'}],[{text:'VPN'},{text:SUPPORT_LABEL}],[{text:'Buy Crypto'}],[{text:'Главное меню'}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false}});
+    await reply('Выберите действие на клавиатуре. «Главное меню» снова покажет все возможности бота.',{reply_markup:{keyboard:[[{text:'Открыть академию'}],[{text:'Личный кабинет Armada'}],[{text:'VPN'},{text:SUPPORT_LABEL}],[{text:'Buy Crypto'},{text:'Главное меню'}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false}});
   }
 }
 export default {async fetch(request,env){
