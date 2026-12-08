@@ -83,6 +83,29 @@ test('admin login checks signed identity, rejects legacy access and pins the des
     assert.equal((await worker.fetch(req('/api/admin/stats','GET',null,renamed),env)).status,200);
   }finally{env.DB.close()}
 });
+test('additional admins claim independent numeric IDs, preserve existing access and can be revoked',async()=>{
+  const env=environment();env.ADDITIONAL_ADMIN_USERNAMES=' @GromovTeam, gromovteam, ';
+  const gromov=signed({user:{id:77,first_name:'Second admin',username:'GromovTeam'}});
+  const recycled=signed({user:{id:88,first_name:'Other',username:'GromovTeam'}});
+  const renamed=signed({user:{id:77,first_name:'Second admin',username:'newname'}});
+  try{
+    await worker.fetch(req('/api/admin/claim','POST'),env);
+    assert.equal((await worker.fetch(req('/api/admin/stats','GET',null,gromov),env)).status,403);
+    assert.equal((await (await worker.fetch(req('/api/me','GET',null,gromov),env)).json()).isAdmin,true);
+    assert.equal(await env.DB.prepare("SELECT value FROM settings WHERE key='admin_id:gromovteam'").first().then(x=>x.value),'77');
+    assert.equal(await env.DB.prepare("SELECT value FROM settings WHERE key='admin_id:armadacommunitysupport'").first().then(x=>x.value),'12345');
+    assert.equal((await worker.fetch(req('/api/admin/stats','GET',null,gromov),env)).status,200);
+    assert.equal((await worker.fetch(req('/api/admin/stats'),env)).status,200);
+    assert.equal((await worker.fetch(req('/api/admin/claim','POST',null,recycled),env)).status,403);
+    assert.equal((await worker.fetch(req('/api/admin/stats','GET',null,recycled),env)).status,403);
+    assert.equal((await worker.fetch(req('/api/admin/stats','GET',null,renamed),env)).status,200);
+    env.ADDITIONAL_ADMIN_USERNAMES='';
+    assert.equal((await worker.fetch(req('/api/admin/claim','POST',null,gromov),env)).status,403);
+    assert.equal((await worker.fetch(req('/api/admin/stats','GET',null,renamed),env)).status,403);
+    assert.equal((await worker.fetch(req('/api/admin/stats'),env)).status,200);
+  }finally{env.DB.close()}
+});
+
 test('admin sees isolated learner progress, aggregate totals, bounded pages and literal search',async()=>{
   const env=environment();try{
     await worker.fetch(req('/api/admin/claim','POST'),env);
