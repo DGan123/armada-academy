@@ -75,12 +75,22 @@ test('persistent MENU button repeats start options and stays available after use
     await deliver(401,'/start');
     assert.equal(sent.length,2);
     const start=structuredClone(sent);
-    assert.deepEqual(start[0].reply_markup.inline_keyboard.flat().map(b=>b.text),['Открыть академию','Личный кабинет Armada','VPN','Администратор']);
-    assert.deepEqual(start[1].reply_markup,{keyboard:[[{text:'МЕНЮ'}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false});
+    const supportLabel='Есть вопросы или нужна помощь?';
+    assert.deepEqual(start[0].reply_markup.inline_keyboard.flat().map(b=>b.text),['Открыть академию','Личный кабинет Armada','VPN',supportLabel]);
+    assert.deepEqual(start[1].reply_markup,{keyboard:[[{text:'Главное меню'}],[{text:supportLabel}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false});
+    const supportButton=start[0].reply_markup.inline_keyboard.at(-1)[0],supportURL=new URL(supportButton.url);
+    assert.equal(supportURL.origin+supportURL.pathname,'https://t.me/ArmadaCommunitySUPPORT');
+    assert.equal(supportURL.searchParams.get('text'),'Здравствуйте! У меня вопрос по Armada Community. Помогите, пожалуйста.');
+    sent.length=0;await deliver(407,supportLabel);assert.equal(sent.length,1);assert.equal(sent[0].chat_id,51);assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[supportButton]]);
+    sent.length=0;await deliver(408,'Нужна Помощь');assert.equal(sent.length,1);assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[supportButton]]);
+    sent.length=0;await deliver(409,'Главное меню');assert.deepEqual(sent,start);
+    sent.length=0;await deliver(410,' главное МЕНЮ ');assert.deepEqual(sent,start);
+    sent.length=0;await deliver(411,supportLabel,'group');assert.equal(sent.length,0);
     sent.length=0;await deliver(402,'МЕНЮ');assert.deepEqual(sent,start);
     sent.length=0;await deliver(403,' меню ');assert.deepEqual(sent,start);
     sent.length=0;await deliver(404,'МЕНЮ','group');assert.equal(sent.length,0);
     await deliver(405,'МЕНЮ другое');assert.equal(sent.length,0);
+    await deliver(412,'Главное меню другое');assert.equal(sent.length,0);
     await deliver(406,'/start admin');assert.ok(sent[0].reply_markup.inline_keyboard[0][0].web_app.url.endsWith('#/admin'));
   }finally{globalThis.fetch=originalFetch;env.DB.close()}
 });
