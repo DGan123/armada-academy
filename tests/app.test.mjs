@@ -13,7 +13,7 @@ const token='123:test-token-for-unit-tests';
 const now=Math.floor(Date.now()/1000);
 function signed({user={id:12345,first_name:'Test',username:'ArmadaCommunitySUPPORT'},time=now}={}){const data=new URLSearchParams({auth_date:String(time),user:JSON.stringify(user),query_id:'test-query'});const check=[...data].sort(([a],[b])=>a<b?-1:1).map(([k,v])=>`${k}=${v}`).join('\n');const secret=createHmac('sha256','WebAppData').update(token).digest();data.set('hash',createHmac('sha256',secret).update(check).digest('hex'));return data.toString();}
 function db(){const sql=new DatabaseSync(':memory:');for(const file of ['0001_init.sql','0002_events.sql'])sql.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'));return {prepare(query){let params=[];return {bind(...values){params=values;return this},async first(){return sql.prepare(query).get(...params)||null},async all(){return {results:sql.prepare(query).all(...params)}},async run(){return sql.prepare(query).run(...params)}}},async batch(statements){sql.exec('BEGIN');try{const results=[];for(const stmt of statements)results.push(await stmt.run());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}},close(){sql.close()}}}
-function environment(){return {DB:db(),BOT_TOKEN:token,APP_URL:'https://example.github.io/armada-academy/',ADMIN_USERNAME:'ArmadaCommunitySUPPORT',WEBHOOK_SECRET:'secret-webhook-value'}}
+function environment(){return {DB:db(),BOT_TOKEN:token,APP_URL:'https://example.github.io/armada-academy/',ADMIN_USERNAME:'ArmadaCommunitySUPPORT',ALLOW_ADMIN_BOOTSTRAP:'true',WEBHOOK_SECRET:'secret-webhook-value'}}
 const req=(path,method='GET',body,auth=signed())=>new Request('https://worker.example'+path,{method,headers:{Authorization:'tma '+auth,Origin:'https://example.github.io','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
 test('Telegram signature accepts genuine initData and rejects tampering, duplicate keys, expiry and future timestamps',async()=>{
   assert.equal((await validateInitData(signed(),token,now)).id,12345);
@@ -24,6 +24,93 @@ test('all 24 lessons and 16 questions refer to complete course content',()=>{
   assert.equal(modules.length,8);assert.equal(new Set(modules.flatMap(m=>m.lessons.map(l=>l.id))).size,24);
   const refs=JSON.parse(readFileSync(new URL('../public/reference.json',import.meta.url),'utf8'));
   for(const m of modules){assert.ok(refs[m.reference]);assert.equal(m.lessons.length,3);assert.equal(m.quiz.length,2);for(const q of m.quiz)assert.ok(q.options[q.correct]);}
+});
+
+test('security: expired Telegram credentials cannot read or change private data',async()=>{
+  const env=environment();try{
+    assert.equal((await validateInitData(signed({time:now-3590}),token,now)).id,12345);
+    await assert.rejects(validateInitData(signed({time:now-3601}),token,now));
+    for(const [path,method,body] of [['/api/me','GET'],['/api/progress','PUT',{completed:[],passed:[]}],['/api/admin/claim','POST']]){
+      assert.equal((await worker.fetch(req(path,method,body,signed({time:now-3601})),env)).status,401);
+    }
+    assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first()).n,0);
+  }finally{env.DB.close()}
+});
+
+test('security: disabled username enrollment preserves pinned admins and rejects new claims',async()=>{
+  const env=environment();try{
+    env.ALLOW_ADMIN_BOOTSTRAP='false';
+    assert.equal((await(await worker.fetch(req('/api/me'),env)).json()).isAdmin,false);
+    assert.equal((await worker.fetch(req('/api/admin/claim','POST'),env)).status,403);
+    assert.equal(await env.DB.prepare("SELECT value FROM settings WHERE key='admin_id:armadacommunitysupport'").first(),null);
+    await env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?)').bind('admin_id:armadacommunitysupport','12345').run();
+    const renamed=signed({user:{id:12345,first_name:'Admin',username:'renamed'}});
+    assert.equal((await worker.fetch(req('/api/admin/stats','GET',null,renamed),env)).status,200);
+    const impostor=signed({user:{id:55,first_name:'Other',username:'ArmadaCommunitySUPPORT'}});
+    assert.equal((await worker.fetch(req('/api/admin/claim','POST',null,impostor),env)).status,403);
+  }finally{env.DB.close()}
+});
+
+test('security: API limits run before database work and use verified identity',async()=>{
+  const env=environment();try{
+    const keys=[];env.USER_LIMITER={limit:async({key})=>{keys.push(key);return {success:false}}};
+    const response=await worker.fetch(req('/api/me'),env);
+    assert.equal(response.status,429);assert.equal(response.headers.get('Retry-After'),'60');assert.deepEqual(keys,['user:12345']);
+    assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first()).n,0);
+    keys.length=0;assert.equal((await worker.fetch(req('/api/me','GET',null,'fake'),env)).status,401);assert.equal(keys.length,0);
+    env.EDGE_LIMITER={limit:async({key})=>{keys.push(key);return {success:false}}};
+    const edge=new Request('https://worker.example/api/config',{headers:{'CF-Connecting-IP':'192.0.2.1','X-Forwarded-For':'198.51.100.1'}});
+    assert.equal((await worker.fetch(edge,env)).status,429);assert.deepEqual(keys,['ip:192.0.2.1']);
+    delete env.USER_LIMITER;env.SECURITY_LIMITS_REQUIRED='true';
+    assert.equal((await worker.fetch(req('/api/me'),env)).status,503);
+  }finally{env.DB.close()}
+});
+
+test('security: Telegram spam is acknowledged without replies or database writes',async()=>{
+  const env=environment(),originalFetch=globalThis.fetch;let sent=0,limited=0;
+  globalThis.fetch=async()=>{sent++;return Response.json({ok:true,result:{}})};
+  const hook=(secret)=>new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':secret},body:JSON.stringify({update_id:900,message:{text:'/start',from:{id:51},chat:{id:51,type:'private'}}})});
+  env.BOT_LIMITER={limit:async({key})=>{assert.equal(key,'bot:51');limited++;return {success:false}}};
+  try{
+    assert.equal((await worker.fetch(hook('wrong'),env)).status,401);assert.equal(limited,0);
+    assert.equal((await worker.fetch(hook(env.WEBHOOK_SECRET),env)).status,200);assert.equal(limited,1);assert.equal(sent,0);
+    assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM bot_updates').first()).n,0);
+  }finally{globalThis.fetch=originalFetch;env.DB.close()}
+});
+
+test('security: bounded readers stop oversized streams, malformed updates never reach storage',async()=>{
+  const env=environment();try{
+    await worker.fetch(req('/api/me'),env);
+    for(const [path,method,limit,headers] of [
+      ['/api/progress','PUT',10000,{Authorization:'tma '+signed()}],
+      ['/api/admin/settings','PUT',5000,{Authorization:'tma '+signed()}],
+      ['/api/admin/events','POST',32000,{Authorization:'tma '+signed()}],
+      ['/telegram/webhook','POST',65536,{'X-Telegram-Bot-Api-Secret-Token':env.WEBHOOK_SECRET}]
+    ]){
+      let cancelled=false;
+      const body=new ReadableStream({pull(controller){controller.enqueue(new Uint8Array(limit+1));},cancel(){cancelled=true;}});
+      const r=await worker.fetch(new Request('https://worker.example'+path,{method,headers,body,duplex:'half'}),env);
+      assert.equal(r.status,413,path);assert.equal(cancelled,true,path);
+    }
+    for(const value of ['null','[]','{','{"update_id":-1}']){
+      const r=await worker.fetch(new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':env.WEBHOOK_SECRET},body:value}),env);
+      assert.equal(r.status,400);
+    }
+    assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM bot_updates').first()).n,0);
+  }finally{env.DB.close()}
+});
+
+test('security: MIME prototype names cannot bypass upload allowlist and API adds headers',async()=>{
+  const env=environment();try{
+    await worker.fetch(req('/api/me'),env);
+    for(const mime of ['toString','constructor','__proto__','text/html','image/svg+xml']){
+      const r=await worker.fetch(new Request('https://worker.example/api/admin/media',{method:'POST',headers:{Authorization:'tma '+signed(),'Content-Type':mime},body:'<script>alert(1)</script>'}),env);
+      assert.equal(r.status,400,mime);
+    }
+    const r=await worker.fetch(req('/api/me'),env);assert.equal(r.headers.get('X-Content-Type-Options'),'nosniff');assert.equal(r.headers.get('Referrer-Policy'),'no-referrer');assert.equal(r.headers.get('Cache-Control'),'no-store');
+    const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
+    assert.match(html,/script-src 'self' https:\/\/telegram\.org;/);assert.match(html,/base-uri 'none'/);assert.match(html,/name="referrer" content="no-referrer"/);
+  }finally{env.DB.close()}
 });
 
 test('Telegram launch fragments open home while explicit learning and admin routes remain intact',()=>{
