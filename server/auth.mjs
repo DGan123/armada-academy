@@ -4,7 +4,8 @@ export async function validateInitData(raw,token,now=Math.floor(Date.now()/1000)
   if(!token||!raw||raw.length>16384)throw new Error('Unauthorized');
   const data=new URLSearchParams(raw);const keys=[...data.keys()];if(new Set(keys).size!==keys.length)throw new Error('Unauthorized');
   const hash=data.get('hash');if(!/^[a-f0-9]{64}$/i.test(hash||''))throw new Error('Unauthorized');
-  const timestamp=Number(data.get('auth_date'));if(!Number.isSafeInteger(timestamp)||timestamp>now+30||now-timestamp>86400)throw new Error('Unauthorized');
+  const date=data.get('auth_date');if(!/^[1-9]\d{0,10}$/.test(date||''))throw new Error('Unauthorized');
+  const timestamp=Number(date);if(!Number.isSafeInteger(timestamp)||timestamp>now+30||now-timestamp>3600)throw new Error('Unauthorized');
   data.delete('hash');const check=[...data.entries()].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([k,v])=>`${k}=${v}`).join('\n');
   const secret=await hmac('WebAppData',token);const signed=new Uint8Array(await hmac(secret,check));const expected=Uint8Array.from(hash.match(/../g),x=>parseInt(x,16));
   let diff=0;for(let i=0;i<32;i++)diff|=signed[i]^expected[i];if(diff)throw new Error('Unauthorized');
