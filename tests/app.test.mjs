@@ -8,6 +8,7 @@ import worker from '../server/worker.mjs';
 import { cleanProgress,mergeProgress,markdown,safeURL } from '../public/lib.js';
 import { modules } from '../public/curriculum.js';
 import { contentCatalog, defaultContent, validateContent, contentHTML, applyCurriculum } from '../public/content-model.js';
+import { vpnImages } from '../server/vpn-images.mjs';
 const token='123:test-token-for-unit-tests';
 const now=Math.floor(Date.now()/1000);
 function signed({user={id:12345,first_name:'Test',username:'ArmadaCommunitySUPPORT'},time=now}={}){const data=new URLSearchParams({auth_date:String(time),user:JSON.stringify(user),query_id:'test-query'});const check=[...data].sort(([a],[b])=>a<b?-1:1).map(([k,v])=>`${k}=${v}`).join('\n');const secret=createHmac('sha256','WebAppData').update(token).digest();data.set('hash',createHmac('sha256',secret).update(check).digest('hex'));return data.toString();}
@@ -63,6 +64,41 @@ test('webhook requires secret, admin claim pins numeric id, unknown accounts can
     assert.equal(await env.DB.prepare("SELECT value FROM settings WHERE key='channel_url'").first().then(x=>x.value),'https://t.me/armada_test');
     const before=sent.length;await worker.fetch(webhook(4,'/setchannel https://t.me/evil',{id:99,username:'ArmadaCommunitySUPPORT'}),env);assert.equal(sent.length,before);
     assert.equal((await worker.fetch(req('/api/admin/stats'),env)).status,200);
+  }finally{globalThis.fetch=originalFetch;env.DB.close()}
+});
+
+test('VPN button sends original photo album and formatted guide only for private verified callbacks',async()=>{
+  const env=environment();env.VPN_CONFIG_URL='https://vpn.example/s/test-only-config';
+  const originalFetch=globalThis.fetch,sent=[];
+  globalThis.fetch=async(url,options)=>{sent.push({method:url.split('/').pop(),body:options.body instanceof FormData?options.body:JSON.parse(options.body),headers:options.headers});return Response.json({ok:true,result:{message_id:1}})};
+  const message=(id,text)=>({update_id:id,message:{text,from:{id:51},chat:{id:51,type:'private'}}});
+  const callback=(id,changes={})=>({update_id:id,callback_query:{id:'query-'+id,data:'vpn:guide',from:{id:51},message:{chat:{id:51,type:'private'}},...changes}});
+  const deliver=(body,secret=env.WEBHOOK_SECRET)=>worker.fetch(new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':secret},body:JSON.stringify(body)}),env);
+  try{
+    await deliver(message(501,'/start'));
+    assert.ok(sent[0].body.reply_markup.inline_keyboard.flat().some(b=>b.text==='VPN'&&b.callback_data==='vpn:guide'));
+    sent.length=0;
+    assert.equal((await deliver(callback(502),'wrong-secret')).status,401);assert.equal(sent.length,0);
+    await deliver(callback(502));
+    assert.deepEqual(sent.map(x=>x.method),['answerCallbackQuery','sendMediaGroup','sendMessage']);
+    assert.equal(sent[0].body.callback_query_id,'query-502');
+    const form=sent[1].body;
+    assert.equal(form.get('chat_id'),'51');assert.equal(sent[1].headers,undefined);
+    assert.deepEqual(JSON.parse(form.get('media')),[{type:'photo',media:'attach://photo0'},{type:'photo',media:'attach://photo1'}]);
+    for(let i=0;i<2;i++){
+      assert.equal(form.get('photo'+i).type,'image/png');
+      assert.deepEqual(Buffer.from(await form.get('photo'+i).arrayBuffer()),Buffer.from(vpnImages[i],'base64'));
+    }
+    const guide=sent[2].body;assert.equal(guide.chat_id,51);assert.equal(guide.parse_mode,'HTML');
+    assert.ok(guide.text.includes('<pre>'+env.VPN_CONFIG_URL+'</pre>'));assert.ok(guide.text.includes('<blockquote>'));assert.ok(guide.text.length<4096);
+    assert.equal(guide.link_preview_options.is_disabled,true);
+    await deliver(callback(502));assert.equal(sent.length,3);
+    for(const body of [callback(503,{data:'unknown'}),callback(504,{message:{chat:{id:51,type:'group'}}}),callback(505,{from:{id:52}})])await deliver(body);
+    assert.equal(sent.length,3);
+    await deliver(message(506,'/vpn'));assert.deepEqual(sent.slice(3).map(x=>x.method),['sendMediaGroup','sendMessage']);
+    delete env.VPN_CONFIG_URL;await deliver(message(507,'/vpn'));
+    assert.equal(sent.at(-1).method,'sendMessage');assert.ok(sent.at(-1).body.text.includes('скоро появится'));
+    const config=await (await worker.fetch(new Request('https://worker.example/api/config'),env)).json();assert.ok(!JSON.stringify(config).includes('test-only-config'));
   }finally{globalThis.fetch=originalFetch;env.DB.close()}
 });
 
