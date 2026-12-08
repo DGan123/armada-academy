@@ -7,6 +7,7 @@ import { validateInitData } from '../server/auth.mjs';
 import worker from '../server/worker.mjs';
 import { cleanProgress,mergeProgress,markdown,safeURL } from '../public/lib.js';
 import { modules } from '../public/curriculum.js';
+import { contentCatalog, defaultContent, validateContent, contentHTML, applyCurriculum } from '../public/content-model.js';
 const token='123:test-token-for-unit-tests';
 const now=Math.floor(Date.now()/1000);
 function signed({user={id:12345,first_name:'Test',username:'ArmadaCommunitySUPPORT'},time=now}={}){const data=new URLSearchParams({auth_date:String(time),user:JSON.stringify(user),query_id:'test-query'});const check=[...data].sort(([a],[b])=>a<b?-1:1).map(([k,v])=>`${k}=${v}`).join('\n');const secret=createHmac('sha256','WebAppData').update(token).digest();data.set('hash',createHmac('sha256',secret).update(check).digest('hex'));return data.toString();}
@@ -107,6 +108,62 @@ test('event cards escape untrusted text and management view is empty for non-adm
   assert.ok(html.includes('&lt;img'));assert.ok(!html.includes('<script>'));assert.ok(!html.includes('href="javascript:'));assert.equal(adminView({isAdmin:false}),'');
 });
 const publicRequest=path=>new Request('https://worker.example'+path);
+
+test('all editable defaults validate, preserve course ids and escape authored markup',()=>{
+  const refs=JSON.parse(readFileSync(new URL('../public/reference.json',import.meta.url),'utf8'));
+  for(const entry of contentCatalog)assert.doesNotThrow(()=>validateContent(entry.key,defaultContent(entry.key,refs)),entry.key);
+  const lesson=validateContent('lesson:ecosystem-1',{...defaultContent('lesson:ecosystem-1'),title:'<img onerror=bad()>',body:'<script>bad()</script>',media:[{type:'video',url:'https://youtu.be/abcdefghijk',caption:'<b>caption</b>'}]});
+  const html=contentHTML(lesson);assert.ok(!html.includes('<script>'));assert.ok(html.includes('youtube-nocookie.com/embed/abcdefghijk'));assert.ok(html.includes('&lt;b&gt;'));
+  assert.throws(()=>validateContent('lesson:ecosystem-1',{...lesson,media:[{type:'image',url:'javascript:bad()',caption:''}]}));
+  assert.throws(()=>validateContent('quiz:ecosystem',{questions:[{text:'?',options:['A','B'],correct:2,explanation:''}]}));
+  const updated=applyCurriculum({'lesson:ecosystem-1':lesson,'quiz:ecosystem':{questions:[modules[0].quiz[0]]}});
+  assert.equal(updated[0].lessons[0].id,'ecosystem-1');assert.equal(updated[0].quiz.length,1);assert.equal(modules[0].quiz.length,2);
+});
+
+test('content drafts are private; publishing, restoring and stale write rejection retain progress',async()=>{
+  const env=environment();const key='lesson:ecosystem-1';const path='/api/admin/content';
+  try{
+    const member=signed({user:{id:99,first_name:'Member'}});
+    assert.equal((await worker.fetch(publicRequest(path+'?key='+key),env)).status,401);
+    assert.equal((await worker.fetch(req(path+'?key='+key,'GET',null,member),env)).status,403);
+    await worker.fetch(req('/api/me'),env);
+    await worker.fetch(req('/api/progress','PUT',{completed:['ecosystem-1'],passed:['ecosystem']}),env);
+    const initial=await (await worker.fetch(req(path+'?key='+key),env)).json();assert.equal(initial.version,null);
+    const data={...defaultContent(key),body:'Новый текст'};
+    const save=async(action,version,body=data)=>worker.fetch(req(path,'PUT',{key,action,version,data:body}),env);
+    const draftResponse=await save('save',null);assert.equal(draftResponse.status,200);const draft=await draftResponse.json();
+    let listing=await (await worker.fetch(publicRequest('/api/content'),env)).json();assert.deepEqual(listing,{documents:{}});
+    assert.equal((await save('publish',null)).status,409);
+    const pub=await (await save('publish',draft.version)).json();assert.equal(pub.published.body,'Новый текст');
+    const next={...data,body:'Следующая публикация'};
+    const pub2=await (await save('publish',pub.version,next)).json();assert.equal(pub2.previous.body,data.body);
+    const pending=await (await save('save',pub2.version,{...data,body:'Секретный черновик'})).json();
+    listing=await (await worker.fetch(publicRequest('/api/content'),env)).json();assert.equal(listing.documents[key].body,next.body);assert.ok(!JSON.stringify(listing).includes('Секретный'));
+    const restored=await (await save('restore',pending.version)).json();assert.equal(restored.published.body,data.body);
+    const responses=await Promise.all([save('save',restored.version),save('save',restored.version)]);assert.deepEqual(responses.map(r=>r.status).sort(),[200,409]);
+    const me=await (await worker.fetch(req('/api/me'),env)).json();assert.deepEqual(me.progress,{completed:['ecosystem-1'],passed:['ecosystem']});
+    assert.equal((await worker.fetch(req(path,'PUT',{key,action:'publish',version:restored.version,data},member),env)).status,403);
+    assert.equal((await worker.fetch(req(path+'?key=admin_id:armadacommunitysupport'),env)).status,404);
+    assert.equal((await worker.fetch(req(path,'PUT',{key:'page:home',action:'publish',version:null,data:{title:''}}),env)).status,400);
+    const tooBig=new Request('https://worker.example'+path,{method:'PUT',headers:{Authorization:'tma '+signed()},body:'x'.repeat(131073)});assert.equal((await worker.fetch(tooBig,env)).status,413);
+  }finally{env.DB.close()}
+});
+
+test('media uploads require admin, enforce size and format and serve immutable bytes',async()=>{
+  const env=environment();
+  try{
+    const upload=(bytes,type,auth=signed())=>new Request('https://worker.example/api/admin/media',{method:'POST',headers:{Authorization:'tma '+auth,'Content-Type':type},body:bytes});
+    const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64');
+    assert.equal((await worker.fetch(upload(png,'image/png'),env)).status,403);
+    await worker.fetch(req('/api/me'),env);
+    assert.equal((await worker.fetch(upload('<svg/>','image/svg+xml'),env)).status,400);
+    assert.equal((await worker.fetch(upload('<html>bad</html>','image/png'),env)).status,400);
+    assert.equal((await worker.fetch(upload(new Uint8Array(409601),'image/png'),env)).status,413);
+    const uploaded=await worker.fetch(upload(png,'image/png'),env);assert.equal(uploaded.status,200);const {url}=await uploaded.json();
+    const response=await worker.fetch(new Request(url),env);assert.equal(response.status,200);assert.equal(response.headers.get('Content-Type'),'image/png');assert.ok(response.headers.get('Cache-Control').includes('immutable'));assert.deepEqual(Buffer.from(await response.arrayBuffer()),png);
+    assert.deepEqual(await (await worker.fetch(publicRequest('/api/content'),env)).json(),{documents:{}});
+  }finally{env.DB.close()}
+});
 test('ordinary Telegram login grants management only to the pinned support account',async()=>{
   const env=environment();try{
     const member=signed({user:{id:99,first_name:'Member',username:'member'}});
