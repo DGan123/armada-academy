@@ -39,8 +39,14 @@ async function botUpdate(update,env){
   const msg=update.message;if(!msg||msg.chat?.type!=='private'||!msg.from||typeof msg.text!=='string')return;
   const [cmd,...args]=msg.text.trim().split(/\s+/);const command=['меню','главное меню'].includes(msg.text.trim().toLowerCase())?'/start':cmd.split('@')[0].toLowerCase();const reply=(text,extra={})=>telegram(env,'sendMessage',{chat_id:msg.chat.id,text,...extra});
   if(['нужна помощь',SUPPORT_LABEL.toLowerCase()].includes(msg.text.trim().toLowerCase())){await reply('Откройте чат поддержки. Сообщение будет заполнено — при необходимости дополните его и нажмите «Отправить».',{reply_markup:{inline_keyboard:[[{text:SUPPORT_LABEL,url:SUPPORT_URL}]]}});return;}
+  if(msg.text.trim().toLowerCase()==='открыть академию'){
+    const url=new URL(env.APP_URL);if(url.protocol!=='https:')throw new Error('Invalid app URL');
+    // Inline launch preserves signed Telegram identity for progress and admin access.
+    await reply('Нажмите кнопку, чтобы открыть академию:',{reply_markup:{inline_keyboard:[[{text:'Открыть академию',web_app:{url:url.href}}]]}});return;
+  }
+  if(msg.text.trim().toLowerCase()==='личный кабинет armada'){await reply('Перейдите в личный кабинет Armada:',{reply_markup:{inline_keyboard:[[{text:'Личный кабинет Armada',url:'https://app.armadacommunity.com/ru/login'}]]}});return;}
   if(command==='/id'){await reply(`Ваш Telegram ID: ${msg.from.id}`);return;}
-  if(command==='/vpn'){await sendVpnGuide(env,msg.chat.id,telegram);return;}
+  if(command==='/vpn'||msg.text.trim().toLowerCase()==='vpn'){await sendVpnGuide(env,msg.chat.id,telegram);return;}
   if(command==='/claimadmin'){
     await reply(await claimAdmin(env,msg.from)?'Администратор привязан по числовому Telegram ID. Откройте академию → Мой прогресс → Управление. Команды: /admin, /setchannel https://t.me/…, /setchat https://t.me/…':'Нет доступа: аккаунт не назначен администратором или доступ уже привязан к другому Telegram ID.');return;
   }
@@ -54,7 +60,7 @@ async function botUpdate(update,env){
     const url=new URL(env.APP_URL);if(url.protocol!=='https:')throw new Error('Invalid app URL');
     if(command==='/start'&&args[0]==='admin')url.hash='/admin';
     await reply('Добро пожаловать в Armada Academy!\n\n8 модулей, 24 коротких урока, тесты и библиотека по материалам Armada HUB. Учитесь в своём темпе.\n\n/start — все возможности бота\n/learn — открыть обучение\n/vpn — подключение к VPN\n/id — ваш Telegram ID\n/help — помощь', {reply_markup:{inline_keyboard:[[{text:'Открыть академию',web_app:{url:url.href}}],[{text:'Личный кабинет Armada',url:'https://app.armadacommunity.com/ru/login'}],[{text:'VPN',callback_data:'vpn:guide'}],[{text:SUPPORT_LABEL,url:SUPPORT_URL}]]}});
-    await reply('Нажмите «Главное меню», чтобы снова увидеть все возможности бота.',{reply_markup:{keyboard:[[{text:'Главное меню'}],[{text:SUPPORT_LABEL}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false}});
+    await reply('Выберите действие на клавиатуре. «Главное меню» снова покажет все возможности бота.',{reply_markup:{keyboard:[[{text:'Открыть академию'}],[{text:'Личный кабинет Armada'}],[{text:'VPN'},{text:'Главное меню'}],[{text:SUPPORT_LABEL}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false}});
   }
 }
 export default {async fetch(request,env){
