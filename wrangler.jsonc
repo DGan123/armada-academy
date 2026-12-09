@@ -4,6 +4,7 @@
   "main": "server/worker.mjs",
   "compatibility_date": "2026-01-01",
   "workers_dev": true,
+  "triggers": {"crons": ["* * * * *"]},
   "vars": {
     "APP_URL": "https://dgan123.github.io/armada-academy/",
     "ALLOW_ADMIN_BOOTSTRAP": "false",
