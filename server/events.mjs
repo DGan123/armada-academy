@@ -1,4 +1,4 @@
-import { validateEvent, eventTime } from '../public/community-data.js';
+import { validateEvent, validateReminderTexts, notificationMessageText } from '../public/community-data.js';
 const columns='id,title,description,format,starts_at AS startsAt,location,join_url AS joinUrl,published,updated_at AS updatedAt';
 export async function listEvents(env,url,admin=false){
   const offset=Number(url.searchParams.get('offset')||0),format=url.searchParams.get('format')||'';
@@ -59,13 +59,13 @@ export async function notificationStatus(env,id){
   await eventById(env,id);
   const saved=await env.DB.prepare('SELECT minutes FROM event_notifications WHERE event_id=?').bind(id).first();
   const rows=await env.DB.prepare('SELECT kind,minutes,starts_at AS startsAt,due_at AS dueAt,status,message_id AS messageId,error FROM event_deliveries WHERE event_id=? ORDER BY due_at DESC LIMIT 50').bind(id).all();
-  return {target:await notificationTarget(env),minutes:saved?JSON.parse(saved.minutes):[],deliveries:rows.results};
+  return {target:await notificationTarget(env),minutes:saved?JSON.parse(saved.minutes):[],texts:await reminderTexts(env,id),deliveries:rows.results};
 }
-export function eventMessage(event,kind,minutes){
-  const heading=kind==='announcement'?'📣 Онлайн-мероприятие Armada Community':minutes===0?'🔴 Мы в эфире!':`⏰ До мероприятия ${minutes} мин.`;
-  // Plain text prevents descriptions from becoming Telegram markup or mentions by HTML.
-  const description=(event.description||'').slice(0,2800).replace(/[\uD800-\uDBFF]$/,'');
-  return {text:`${heading}\n\n${event.title}\n📅 ${eventTime(event.startsAt)}${description?'\n\n'+description+(event.description.length>2800?'…':''):''}`,link_preview_options:{is_disabled:true},reply_markup:{inline_keyboard:[[{text:minutes===0&&kind==='reminder'?'Подключиться к эфиру':'Подключиться / зарегистрироваться',url:event.joinUrl}]]}};
+async function reminderTexts(env,id){
+  return validateReminderTexts(JSON.parse(await getSetting(env,'events:texts:'+id)||'{}'));
+}
+export function eventMessage(event,kind,minutes,texts={}){
+  return {text:notificationMessageText(event,kind,minutes,texts),link_preview_options:{is_disabled:true},reply_markup:{inline_keyboard:[[{text:minutes===0&&kind==='reminder'?'Подключиться к эфиру':'Подключиться / зарегистрироваться',url:event.joinUrl}]]}};
 }
 async function deliver(env,id,telegram,now=Date.now()){
   // An atomic claim prevents duplicate sends from overlapping cron/API requests.
@@ -79,7 +79,8 @@ async function deliver(env,id,telegram,now=Date.now()){
     await env.DB.prepare('UPDATE event_deliveries SET status=? WHERE id=?').bind(stale?'expired':'cancelled',id).run();return;
   }
   let result;
-  try{result=await telegram(env,'sendMessage',{chat_id:job.chat_id,...eventMessage(event,job.kind,job.minutes)})}
+  const texts=await reminderTexts(env,job.event_id);
+  try{result=await telegram(env,'sendMessage',{chat_id:job.chat_id,...eventMessage(event,job.kind,job.minutes,texts)})}
   catch(error){
     // Timeouts are ambiguous: Telegram may already have accepted the message.
     // Never automatically resend such a job and risk duplicate group messages.
@@ -89,10 +90,17 @@ async function deliver(env,id,telegram,now=Date.now()){
   await env.DB.prepare("UPDATE event_deliveries SET status='sent',message_id=?,error='' WHERE id=?").bind(result.message_id,id).run();
 }
 export async function configureNotifications(env,id,raw,telegram,now=Date.now()){
-  if(!raw||!['announce','schedule','cancel'].includes(raw.action))throw fail('Неизвестное действие.');
+  if(!raw||!['announce','schedule','cancel','texts'].includes(raw.action))throw fail('Неизвестное действие.');
   const event=await eventById(env,id);
   if(raw.action==='cancel'){
     await env.DB.prepare("UPDATE event_deliveries SET status='cancelled' WHERE event_id=? AND kind='reminder' AND status='pending'").bind(id).run();
+    return notificationStatus(env,id);
+  }
+  let texts;
+  try{texts=raw.texts===undefined?await reminderTexts(env,id):validateReminderTexts(raw.texts)}catch(error){throw fail(error.message)}
+  const saveTexts=()=>env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind('events:texts:'+id,JSON.stringify(texts));
+  if(raw.action==='texts'){
+    await saveTexts().run();
     return notificationStatus(env,id);
   }
   const target=await notificationTarget(env);
@@ -100,7 +108,7 @@ export async function configureNotifications(env,id,raw,telegram,now=Date.now())
   if(!event.published||event.format!=='online')throw fail('Анонсы доступны только для опубликованных онлайн-мероприятий.');
   if(Date.parse(event.startsAt)<=now)throw fail('Мероприятие уже началось. Укажите будущую дату.');
   const minutes=reminderMinutes(raw.minutes);
-  const statements=[env.DB.prepare('INSERT INTO event_notifications (event_id,minutes) VALUES (?,?) ON CONFLICT(event_id) DO UPDATE SET minutes=excluded.minutes').bind(id,JSON.stringify(minutes)),env.DB.prepare("UPDATE event_deliveries SET status='cancelled' WHERE event_id=? AND kind='reminder' AND status='pending'").bind(id)];
+  const statements=[saveTexts(),env.DB.prepare('INSERT INTO event_notifications (event_id,minutes) VALUES (?,?) ON CONFLICT(event_id) DO UPDATE SET minutes=excluded.minutes').bind(id,JSON.stringify(minutes)),env.DB.prepare("UPDATE event_deliveries SET status='cancelled' WHERE event_id=? AND kind='reminder' AND status='pending'").bind(id)];
   for(const n of minutes){
     const due=Date.parse(event.startsAt)-n*60000;
     if(due<=now)continue; // Do not flood the group with already missed reminders.
