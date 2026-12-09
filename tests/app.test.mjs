@@ -595,7 +595,7 @@ test('group commands and callback menus target only the invoking user, including
       const response=await deliver({update_id:id,message:{message_id:0,ephemeral_message_id:eid,message_thread_id:7,chat:{id:-100111,type:'supergroup'},from:{id:user},text:'/'+command+'@armadacommunityhub_bot'}});
       assert.equal(response.status,200);assert.ok(sent.length>0);
       for(const {method,body} of sent){
-        assert.ok(['sendMessage','sendPhoto'].includes(method));
+        assert.ok(['sendMessage','sendRichMessage'].includes(method));
         const field=key=>body instanceof FormData?(key==='chat_id'?Number(body.get(key)):JSON.parse(body.get(key))):body[key];
         assert.equal(field('chat_id'),-100111);
         assert.deepEqual(field('ephemeral_message_parameters'),{receiver_user_id:user});
@@ -606,8 +606,15 @@ test('group commands and callback menus target only the invoking user, including
       if(command==='id')assert.equal(sent[0].body.text,`Ваш Telegram ID: ${user}`);
       if(command==='start')assert.equal(sent[0].body.reply_markup.inline_keyboard.flat().length,6);
       if(command==='vpn'){
-        assert.deepEqual(sent.map(s=>s.method),['sendMessage','sendPhoto','sendPhoto']);
-        for(const [i,item] of sent.slice(1).entries())assert.deepEqual(Buffer.from(await item.body.get('photo').arrayBuffer()),Buffer.from(vpnImages[i],'base64'));
+        assert.deepEqual(sent.map(s=>s.method),['sendRichMessage'],'one private message contains both photos and the complete guide');
+        const form=sent[0].body,rich=JSON.parse(form.get('rich_message'));
+        assert.match(rich.html,/^<tg-collage><img src="tg:\/\/photo\?id=photo0"\/><img src="tg:\/\/photo\?id=photo1"\/><\/tg-collage>/);
+        assert.ok(rich.html.includes('<pre>'+env.VPN_CONFIG_URL+'</pre>'));
+        assert.ok(rich.html.includes('7. Нажмите'));assert.ok(rich.html.includes('смените страну.'));
+        for(const [i,photo] of vpnImages.entries()){
+          assert.deepEqual(rich.media[i],{id:'photo'+i,media:{type:'photo',media:'attach://photo'+i}});
+          assert.deepEqual(Buffer.from(await form.get('photo'+i).arrayBuffer()),Buffer.from(photo,'base64'));
+        }
       }
     }
     for(const action of ['group:menu','group:crypto','group:vpn']){
@@ -616,6 +623,7 @@ test('group commands and callback menus target only the invoking user, including
       assert.equal(sent[0].method,'answerCallbackQuery');assert.equal(sent[0].body.callback_query_id,query);
       for(const {body} of sent.slice(1))assert.deepEqual(body instanceof FormData?JSON.parse(body.get('ephemeral_message_parameters')):body.ephemeral_message_parameters,{receiver_user_id:52,callback_query_id:query});
       if(action==='group:crypto')assert.match(sent[1].body.text,/Как купить криптовалюту/);
+      if(action==='group:vpn')assert.deepEqual(sent.map(s=>s.method),['answerCallbackQuery','sendRichMessage']);
     }
   }finally{globalThis.fetch=before;env.DB.close()}
 });
