@@ -22,3 +22,25 @@ export function validateEvent(raw){
 
 export const eventTime=value=>new Intl.DateTimeFormat('ru-RU',{dateStyle:'long',timeStyle:'short',timeZone:'Europe/Moscow'}).format(new Date(value))+' МСК';
 export const eventLocalTime=value=>value?new Date(Date.parse(value)+3*3600000).toISOString().slice(0,16):'';
+
+export function validateReminderTexts(raw={}){
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))throw new Error('Укажите текст напоминаний.');
+  if(Object.keys(raw).length>12)throw new Error('Можно сохранить до 12 текстов напоминаний.');
+  const result={};
+  for(const [key,value] of Object.entries(raw)){
+    if(!/^(0|[1-9]\d{0,4})$/.test(key)||Number(key)>10080)throw new Error('Некорректный интервал для текста напоминания.');
+    if(typeof value!=='string'||value.length>2000)throw new Error('Каждый текст напоминания должен быть не длиннее 2000 символов.');
+    result[key]=value.trim();
+  }
+  return result;
+}
+
+// Used both by the admin preview and by Telegram delivery. All text is literal.
+export function notificationMessageText(event,kind,minutes,texts={}){
+  const heading=kind==='announcement'?'📣 Онлайн-мероприятие Armada Community':minutes===0?'🔴 Мы в эфире!':`⏰ До мероприятия ${minutes} мин.`;
+  const custom=kind==='reminder'?texts[String(minutes)]:'';
+  const body=custom||event.description||'';
+  const description=body.slice(0,2800).replace(/[\uD800-\uDBFF]$/,'');
+  const date=Number.isFinite(Date.parse(event.startsAt))?eventTime(event.startsAt):'Дата и время мероприятия';
+  return `${heading}\n\n${event.title||'Название мероприятия'}\n📅 ${date}${description?'\n\n'+description+(body.length>2800?'…':''):''}`;
+}
