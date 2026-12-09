@@ -54,7 +54,61 @@ async function getProgress(env,id){const rows=await env.DB.prepare('SELECT item_
 async function stats(env){const users=await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first();const counts=await env.DB.prepare('SELECT kind, COUNT(*) AS n FROM progress GROUP BY kind').all();return {users:users.n,lessons:counts.results.find(r=>r.kind==='lesson')?.n||0,quizzes:counts.results.find(r=>r.kind==='quiz')?.n||0};}
 function telegramURL(value){try{const u=new URL(value);return u.protocol==='https:'&&u.hostname==='t.me'&&!u.username&&!u.password&&u.pathname.length>1?u.href:null}catch{return null}}
 export async function telegram(env,method,body){if(!env.BOT_TOKEN)throw new Error('Bot unavailable');const multipart=body instanceof FormData;const response=await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`,{method:'POST',...(multipart?{body}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),signal:AbortSignal.timeout(multipart?25000:10000)});const result=await response.json();if(!response.ok||!result.ok)throw Object.assign(new Error('Telegram API failed'),{telegramRejected:result.ok===false&&result.error_code>=400&&result.error_code<500});return result.result;}
+async function groupBotUpdate(update,env){
+  const callback=update.callback_query,msg=callback?.message||update.message;
+  if(!['group','supergroup'].includes(msg?.chat?.type))return false;
+  const user=callback?.from||msg.from;
+  // Anonymous/channel senders and malformed identities never receive private data.
+  if(!Number.isSafeInteger(msg.chat.id)||msg.chat.id>=0||!Number.isSafeInteger(user?.id)||user.id<=0||user.is_bot||(!callback&&msg.sender_chat))return true;
+  let action;
+  if(callback){
+    if(typeof callback.id!=='string'||!callback.id)return true;
+    if(msg.receiver_user&&msg.receiver_user.id!==user.id)return true;
+    action=new Map([['group:menu','start'],['group:crypto','crypto'],['group:vpn','vpn'],['vpn:guide','vpn']]).get(callback.data);
+    if(!action)return true;
+  }else{
+    const command=typeof msg.text==='string'&&msg.text.trim().match(/^\/(start|learn|vpn|help|id|connectevents)(?:@armadacommunityhub_bot)?(?:\s+\S.*)?$/i);
+    if(!command)return true;
+    action=command[1].toLowerCase();
+    if(action==='connectevents'&&!await isAdmin(env,user))return true;
+  }
+  const ephemeral={ephemeral_message_parameters:{receiver_user_id:user.id,...(callback?{callback_query_id:callback.id}:{})}};
+  if(!callback&&Number.isSafeInteger(msg.ephemeral_message_id))ephemeral.reply_parameters={ephemeral_message_id:msg.ephemeral_message_id};
+  if(Number.isSafeInteger(msg.message_thread_id))ephemeral.message_thread_id=msg.message_thread_id;
+  const reply=(text,extra={})=>telegram(env,'sendMessage',{chat_id:msg.chat.id,text,...extra,...ephemeral});
+  try{
+    if(callback)await telegram(env,'answerCallbackQuery',{callback_query_id:callback.id});
+    // Older clients may send ordinary commands. Remove only this bot's recognized
+    // command, when permitted; never delete discussion or another bot's commands.
+    if(!callback&&!Number.isSafeInteger(msg.ephemeral_message_id)&&Number.isSafeInteger(msg.message_id)&&msg.message_id>0){
+      try{await telegram(env,'deleteMessage',{chat_id:msg.chat.id,message_id:msg.message_id})}catch{}
+    }
+    if(action==='connectevents'){
+      try{await bindNotificationGroup(env,msg,telegram);await reply('Группа подключена к мероприятиям Armada Community. Анонсы и напоминания будут общими для группы.')}
+      catch(error){if(!error.status)throw error;await reply(error.message)}
+      return true;
+    }
+    if(action==='id'){await reply(`Ваш Telegram ID: ${user.id}`);return true;}
+    if(action==='vpn'){await sendVpnGuide(env,msg.chat.id,telegram,ephemeral);return true;}
+    if(action==='crypto'){await reply(BUY_CRYPTO_GUIDE,{parse_mode:'HTML',link_preview_options:{is_disabled:true},reply_markup:{inline_keyboard:[[{text:'💳 Купить крипту',url:BUY_CRYPTO_URL}],[{text:'🏠 Главное меню',callback_data:'group:menu'}]]}});return true;}
+    // web_app buttons only work in private chats. Keep Telegram authentication by
+    // opening the bot's private launch flow instead of the bare website.
+    const academy={text:'🎓 Академия',url:'https://t.me/armadacommunityhub_bot?start=academy'};
+    if(action==='learn'){await reply('Откройте личный чат бота и нажмите «Открыть академию».',{reply_markup:{inline_keyboard:[[academy]]}});return true;}
+    await reply(action==='help'?'Есть вопросы? Напишите в поддержку или выберите действие ниже. Этот ответ виден только вам.':'Ваше личное меню Armada Community. Этот ответ и действия по его кнопкам видны только вам.',{reply_markup:{inline_keyboard:[
+      [academy,{text:'👤 Личный кабинет',url:'https://app.armadacommunity.com/ru/login'}],
+      [{text:'🌐 VPN',callback_data:'group:vpn'},{text:SUPPORT_LABEL,url:SUPPORT_URL}],
+      [{text:'💳 Купить крипту',callback_data:'group:crypto'},{text:'🏠 Главное меню',callback_data:'group:menu'}]
+    ]}});
+  }catch(error){
+    // Expired/unsupported ephemeral delivery must never fall back to a public
+    // reply. A permanent rejection is acknowledged to avoid webhook retries.
+    if(!error.telegramRejected)throw error;
+  }
+  return true;
+}
 async function botUpdate(update,env){
+  if(await groupBotUpdate(update,env))return;
   const callback=update.callback_query;
   if(callback){
     const chat=callback.message?.chat;
@@ -63,12 +117,6 @@ async function botUpdate(update,env){
     await sendVpnGuide(env,chat.id,telegram);return;
   }
   const msg=update.message;
-  if(msg&&['group','supergroup'].includes(msg.chat?.type)&&Number.isSafeInteger(msg.chat.id)&&msg.chat.id<0&&Number.isSafeInteger(msg.from?.id)&&msg.from.id>0&&!msg.sender_chat&&typeof msg.text==='string'&&/^\/connectevents(?:@armadacommunityhub_bot)?$/i.test(msg.text.trim())){
-    if(!await isAdmin(env,msg.from))return;
-    try{await bindNotificationGroup(env,msg,telegram);await telegram(env,'sendMessage',{chat_id:msg.chat.id,text:'Группа подключена к мероприятиям Armada Community. Администратор может отправлять анонсы и включать напоминания из академии.'})}
-    catch(error){if(!error.status)throw error;await telegram(env,'sendMessage',{chat_id:msg.chat.id,text:error.message})}
-    return;
-  }
   if(!msg||msg.chat?.type!=='private'||!Number.isSafeInteger(msg.from?.id)||msg.from.id<=0||msg.chat.id!==msg.from.id||typeof msg.text!=='string')return;
   const input=msg.text.trim().replace(/^[🎓👤🌐💬💳🏠]\uFE0F?\s*/u,'').trim().toLowerCase();
   const [cmd,...args]=msg.text.trim().split(/\s+/);const command=['меню','главное меню'].includes(input)?'/start':cmd.split('@')[0].toLowerCase();const reply=(text,extra={})=>telegram(env,'sendMessage',{chat_id:msg.chat.id,text,...extra});
