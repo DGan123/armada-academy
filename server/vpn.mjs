@@ -28,12 +28,25 @@ export function vpnInstructions(configURL){
 ❗ ВАЖНО: Если перестал работать, обновите приложение, перезапустите его и смените страну.`;
 }
 
-export async function sendVpnGuide(env,chatId,telegram){
+export async function sendVpnGuide(env,chatId,telegram,ephemeral=null){
   if(!env.VPN_CONFIG_URL){
-    await telegram(env,'sendMessage',{chat_id:chatId,text:'Инструкция VPN скоро появится. Обратитесь к администратору сообщества.'});
+    await telegram(env,'sendMessage',{chat_id:chatId,text:'Инструкция VPN скоро появится. Обратитесь к администратору сообщества.',...ephemeral});
     return;
   }
   const text=vpnInstructions(env.VPN_CONFIG_URL);
+  if(ephemeral){
+    // Albums do not support ephemeral delivery. Every photo must be private too.
+    await telegram(env,'sendMessage',{chat_id:chatId,text,parse_mode:'HTML',link_preview_options:{is_disabled:true},...ephemeral});
+    for(const [i,base64] of vpnImages.entries()){
+      const form=new FormData();
+      form.set('chat_id',String(chatId));
+      for(const [key,value] of Object.entries(ephemeral))form.set(key,typeof value==='object'?JSON.stringify(value):String(value));
+      const raw=atob(base64),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
+      form.set('photo',new Blob([bytes],{type:'image/png'}),`happ-${i+1}.png`);
+      await telegram(env,'sendPhoto',form);
+    }
+    return;
+  }
   const form=new FormData();
   form.set('chat_id',String(chatId));
   form.set('media',JSON.stringify(vpnImages.map((_,i)=>({type:'photo',media:`attach://photo${i}`}))));
