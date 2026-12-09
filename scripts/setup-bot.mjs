@@ -8,7 +8,10 @@ try{
   const app=await fetch(APP_URL,{signal:AbortSignal.timeout(15000)});if(!app.ok)throw new Error('Страница приложения недоступна. Сначала опубликуйте интерфейс.');
   const health=new URL('/api/health',WEBHOOK_URL);const check=await fetch(health,{signal:AbortSignal.timeout(15000)});if(!check.ok)throw new Error('Сначала опубликуйте сервер.');
   const me=await call('getMe',{});
-  await call('setMyCommands',{commands:[{command:'start',description:'Добро пожаловать в академию'},{command:'learn',description:'Открыть обучение'},{command:'vpn',description:'Подключение к VPN через Happ'},{command:'help',description:'Помощь'},{command:'id',description:'Мой Telegram ID'},{command:'admin',description:'Панель администратора'}]});
+  const commands=[{command:'start',description:'Добро пожаловать в академию'},{command:'learn',description:'Открыть обучение'},{command:'vpn',description:'Подключение к VPN через Happ'},{command:'help',description:'Помощь'},{command:'id',description:'Мой Telegram ID'},{command:'admin',description:'Панель администратора'}];
+  await call('setMyCommands',{commands});
+  // Group menus must not advertise private administrator commands.
+  await call('setMyCommands',{scope:{type:'all_group_chats'},commands:commands.filter(c=>c.command!=='admin')});
   await call('setChatMenuButton',{menu_button:{type:'web_app',text:'Академия',web_app:{url:APP_URL}}});
   await call('setWebhook',{url:WEBHOOK_URL,secret_token:WEBHOOK_SECRET,allowed_updates:['message','callback_query']});
   const info=await call('getWebhookInfo',{});if(info.url!==WEBHOOK_URL)throw new Error('Webhook не подтверждён.');
