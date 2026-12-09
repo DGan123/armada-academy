@@ -529,3 +529,56 @@ test('event messages preserve literal text and remain below Telegram size limit'
   const event={title:'<script>Test</script>',description:'😀'.repeat(2000),startsAt:'2030-01-01T12:00:00Z',joinUrl:'https://example.com'};
   const msg=eventMessage(event,'announcement',0);assert.equal(msg.parse_mode,undefined);assert.ok(msg.text.length<4096);assert.match(msg.text,/<script>Test<\/script>/);
 });
+
+test('reminders use independently editable text per interval including custom and live',async()=>{
+  const {env,event,clock}=await notificationFixture(),sent=[];
+  const telegram=async(_,method,body)=>{sent.push(body);return {message_id:sent.length}};
+  const texts={'60':'Через час начинаем!','30':'Через полчаса — подготовьте вопросы.','15':'До встречи 15 минут.','0':'Мы уже онлайн, присоединяйтесь!','7':'За семь минут — отдельный текст.'};
+  try{
+    await configureNotifications(env,event.id,{action:'schedule',minutes:[60,30,15,7,0],texts},telegram,clock);
+    assert.deepEqual((await notificationStatus(env,event.id)).texts,texts);
+    for(const minute of [60,30,15,7,0])await runEventReminders(env,telegram,Date.parse(event.startsAt)-minute*60000);
+    assert.equal(sent.length,5);
+    for(const [i,n] of [60,30,15,7,0].entries()){
+      assert.ok(sent[i].text.includes(texts[n]));assert.ok(!sent[i].text.includes(event.description));
+      assert.equal(sent[i].reply_markup.inline_keyboard[0][0].url,event.joinUrl);
+      assert.equal(sent[i].parse_mode,undefined);
+    }
+    assert.ok(eventMessage(event,'announcement',0,texts).text.includes(event.description));
+  }finally{env.DB.close()}
+});
+test('saving reminder texts alone preserves cancelled schedules, other events and old clients',async()=>{
+  const {env,event,clock}=await notificationFixture();let sends=0;const telegram=async()=>{sends++;return {message_id:sends}};
+  try{
+    await configureNotifications(env,event.id,{action:'schedule',minutes:[60,0]},telegram,clock);
+    await configureNotifications(env,event.id,{action:'cancel'},telegram,clock);
+    const before=(await notificationStatus(env,event.id)).deliveries;
+    await configureNotifications(env,event.id,{action:'texts',texts:{'60':'Новый текст','0':'Эфир начался'}},telegram,clock);
+    assert.deepEqual((await notificationStatus(env,event.id)).deliveries,before);assert.equal(sends,0);
+    const other=await saveEvent(env,{...event,title:'Other'});assert.deepEqual((await notificationStatus(env,other.id)).texts,{});
+    await configureNotifications(env,event.id,{action:'schedule',minutes:[60,0]},telegram,clock);
+    assert.equal((await notificationStatus(env,event.id)).texts['60'],'Новый текст');
+    await configureNotifications(env,event.id,{action:'texts',texts:{'60':'Обновили перед отправкой','0':''}},telegram,clock);
+    let last;
+    const capture=async(_,method,body)=>{last=body;return {message_id:7}};
+    await runEventReminders(env,capture,clock+3600000);assert.match(last.text,/Обновили перед отправкой/);
+    await runEventReminders(env,capture,Date.parse(event.startsAt));assert.ok(last.text.includes(event.description));
+  }finally{env.DB.close()}
+});
+test('reminder text API validates payloads, allows long Cyrillic text and rejects non-admin writes',async()=>{
+  const {env,event}=await notificationFixture();
+  try{
+    const path='/api/admin/events/'+event.id+'/notifications';
+    const member=signed({user:{id:99,first_name:'Member'}});
+    assert.equal((await worker.fetch(req(path,'POST',{action:'texts',texts:{'60':'Spoof'}},member),env)).status,403);
+    await worker.fetch(req('/api/me'),env);
+    for(const texts of [null,[],{'60':42},{'15':'x'.repeat(2001)},{'10081':'x'},{'01':'x'},JSON.parse('{"__proto__":"x"}'),Object.fromEntries(Array.from({length:13},(_,i)=>[i,'x']))]){
+      assert.equal((await worker.fetch(req(path,'POST',{action:'texts',texts}),env)).status,400);
+    }
+    const texts={'60':'Я'.repeat(2000),'30':'Ж'.repeat(2000),'15':'<script>alert(1)</script>','0':'Присоединяйтесь'};
+    assert.equal((await worker.fetch(req(path,'POST',{action:'texts',texts}),env)).status,200);
+    assert.deepEqual((await notificationStatus(env,event.id)).texts,texts);
+    assert.ok(eventMessage(event,'reminder',60,texts).text.length<4096);
+    const response=await(await worker.fetch(req('/api/events'),env)).json();assert.ok(!JSON.stringify(response).includes('alert(1)'));
+  }finally{env.DB.close()}
+});
