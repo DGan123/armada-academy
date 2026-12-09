@@ -2,7 +2,7 @@ import { validateInitData, secureEqual } from './auth.mjs';
 import { modules } from '../public/curriculum.js';
 import { cleanProgress } from '../public/lib.js';
 import { DEFAULT_REGISTRATION_URL, externalURL, validateEvent } from '../public/community-data.js';
-import { listEvents, saveEvent } from './events.mjs';
+import { listEvents, saveEvent, bindNotificationGroup, notificationStatus, configureNotifications, runEventReminders } from './events.mjs';
 import { publishedContent, editContent, uploadMedia, readMedia, boundedBody } from './content.mjs';
 import { sendVpnGuide } from './vpn.mjs';
 const SUPPORT_LABEL='💬 Поддержка';
@@ -53,7 +53,7 @@ async function saveUser(env,user){await env.DB.prepare('INSERT INTO users (id,fi
 async function getProgress(env,id){const rows=await env.DB.prepare('SELECT item_id,kind FROM progress WHERE user_id = ?').bind(id).all();return cleanProgress({completed:rows.results.filter(r=>r.kind==='lesson').map(r=>r.item_id),passed:rows.results.filter(r=>r.kind==='quiz').map(r=>r.item_id)},modules);}
 async function stats(env){const users=await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first();const counts=await env.DB.prepare('SELECT kind, COUNT(*) AS n FROM progress GROUP BY kind').all();return {users:users.n,lessons:counts.results.find(r=>r.kind==='lesson')?.n||0,quizzes:counts.results.find(r=>r.kind==='quiz')?.n||0};}
 function telegramURL(value){try{const u=new URL(value);return u.protocol==='https:'&&u.hostname==='t.me'&&!u.username&&!u.password&&u.pathname.length>1?u.href:null}catch{return null}}
-export async function telegram(env,method,body){if(!env.BOT_TOKEN)throw new Error('Bot unavailable');const multipart=body instanceof FormData;const response=await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`,{method:'POST',...(multipart?{body}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),signal:AbortSignal.timeout(multipart?25000:10000)});const result=await response.json();if(!response.ok||!result.ok)throw new Error('Telegram API failed');return result.result;}
+export async function telegram(env,method,body){if(!env.BOT_TOKEN)throw new Error('Bot unavailable');const multipart=body instanceof FormData;const response=await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`,{method:'POST',...(multipart?{body}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),signal:AbortSignal.timeout(multipart?25000:10000)});const result=await response.json();if(!response.ok||!result.ok)throw Object.assign(new Error('Telegram API failed'),{telegramRejected:result.ok===false&&result.error_code>=400&&result.error_code<500});return result.result;}
 async function botUpdate(update,env){
   const callback=update.callback_query;
   if(callback){
@@ -62,7 +62,14 @@ async function botUpdate(update,env){
     await telegram(env,'answerCallbackQuery',{callback_query_id:callback.id});
     await sendVpnGuide(env,chat.id,telegram);return;
   }
-  const msg=update.message;if(!msg||msg.chat?.type!=='private'||!Number.isSafeInteger(msg.from?.id)||msg.from.id<=0||msg.chat.id!==msg.from.id||typeof msg.text!=='string')return;
+  const msg=update.message;
+  if(msg&&['group','supergroup'].includes(msg.chat?.type)&&Number.isSafeInteger(msg.chat.id)&&msg.chat.id<0&&Number.isSafeInteger(msg.from?.id)&&msg.from.id>0&&!msg.sender_chat&&typeof msg.text==='string'&&/^\/connectevents(?:@armadacommunityhub_bot)?$/i.test(msg.text.trim())){
+    if(!await isAdmin(env,msg.from))return;
+    try{await bindNotificationGroup(env,msg,telegram);await telegram(env,'sendMessage',{chat_id:msg.chat.id,text:'Группа подключена к мероприятиям Armada Community. Администратор может отправлять анонсы и включать напоминания из академии.'})}
+    catch(error){if(!error.status)throw error;await telegram(env,'sendMessage',{chat_id:msg.chat.id,text:error.message})}
+    return;
+  }
+  if(!msg||msg.chat?.type!=='private'||!Number.isSafeInteger(msg.from?.id)||msg.from.id<=0||msg.chat.id!==msg.from.id||typeof msg.text!=='string')return;
   const input=msg.text.trim().replace(/^[🎓👤🌐💬💳🏠]\uFE0F?\s*/u,'').trim().toLowerCase();
   const [cmd,...args]=msg.text.trim().split(/\s+/);const command=['меню','главное меню'].includes(input)?'/start':cmd.split('@')[0].toLowerCase();const reply=(text,extra={})=>telegram(env,'sendMessage',{chat_id:msg.chat.id,text,...extra});
   if(['нужна помощь','есть вопросы или нужна помощь?','поддержка'].includes(input)){await reply('Есть вопросы или нужна помощь?\n\nОткройте чат поддержки. Сообщение будет заполнено — при необходимости дополните его и нажмите «Отправить».',{reply_markup:{inline_keyboard:[[{text:SUPPORT_LABEL,url:SUPPORT_URL}]]}});return;}
@@ -91,7 +98,7 @@ async function botUpdate(update,env){
     await reply('Выберите действие на клавиатуре. «🏠 Главное меню» снова покажет все возможности бота.',{reply_markup:{keyboard:[[{text:'🎓 Академия'},{text:'👤 Личный кабинет'}],[{text:'🌐 VPN'},{text:SUPPORT_LABEL}],[{text:'💳 Купить крипту'},{text:'🏠 Главное меню'}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false}});
   }
 }
-export default {async fetch(request,env){
+export default {async scheduled(controller,env){await runEventReminders(env,telegram)},async fetch(request,env){
   const url=new URL(request.url);const origin=request.headers.get('Origin');let allowed='';try{allowed=new URL(env.APP_URL).origin}catch{}
   const cors=origin&&origin===allowed?{'Access-Control-Allow-Origin':origin,'Vary':'Origin','Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Methods':'GET, PUT, POST, OPTIONS'}:{};
   if(origin&&origin!==allowed)return json({error:'Origin not allowed'},403);
@@ -121,13 +128,14 @@ export default {async fetch(request,env){
     if(url.pathname==='/api/content')return request.method==='GET'?json(await publishedContent(env),200,cors):json({error:'Method not allowed'},405,cors);
     const mediaId=url.pathname.match(/^\/api\/media\/([a-f0-9-]{36})$/)?.[1];
     if(mediaId)return request.method==='GET'?await readMedia(env,mediaId,{...securityHeaders,...cors}):json({error:'Method not allowed'},405,cors);
+    const notificationId=url.pathname.match(/^\/api\/admin\/events\/([a-f0-9-]{36})\/notifications$/)?.[1];
     const eventId=url.pathname.match(/^\/api\/admin\/events\/([a-f0-9-]{36})$/)?.[1];
     if(url.pathname==='/api/events'){
       if(request.method!=='GET')return json({error:'Method not allowed'},405,cors);
       if(!Number.isSafeInteger(Number(url.searchParams.get('offset')||0))||Number(url.searchParams.get('offset')||0)<0||!['','online','offline'].includes(url.searchParams.get('format')||''))return json({error:'Некорректный фильтр'},400,cors);
       return json(await listEvents(env,url),200,cors);
     }
-    if(!eventId&&!['/api/me','/api/progress','/api/admin/claim','/api/admin/stats','/api/admin/learners','/api/admin/settings','/api/admin/events','/api/admin/content','/api/admin/media'].includes(url.pathname))return json({error:'Not found'},404,cors);
+    if(!eventId&&!notificationId&&!['/api/me','/api/progress','/api/admin/claim','/api/admin/stats','/api/admin/learners','/api/admin/settings','/api/admin/events','/api/admin/content','/api/admin/media'].includes(url.pathname))return json({error:'Not found'},404,cors);
     let user;try{const auth=request.headers.get('Authorization')||'';if(!auth.startsWith('tma '))throw new Error();user=await validateInitData(auth.slice(4),env.BOT_TOKEN)}catch{return json({error:'Откройте приложение заново через Telegram'},401,cors)}
     if(!await withinLimit(env,'USER_LIMITER','user:'+user.id))return throttled(cors);
     if(url.pathname==='/api/admin/claim'){
@@ -148,6 +156,10 @@ export default {async fetch(request,env){
         if(!registrationUrl)return json({error:'Укажите действующую ссылку https:// без логина и пароля.'},400,cors);
         await env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind('registration_url',registrationUrl).run();
         return json({registrationUrl},200,cors);
+      }
+      if(notificationId){
+        if(!['GET','POST'].includes(request.method))return json({error:'Method not allowed'},405,cors);
+        try{return json(await(request.method==='GET'?notificationStatus(env,notificationId):configureNotifications(env,notificationId,await readJSON(request,4000),telegram)),200,cors)}catch(error){if([400,404,409].includes(error.status))return json({error:error.message},error.status,cors);throw error}
       }
       if(url.pathname==='/api/admin/events'||eventId){
         if(!eventId&&request.method==='GET'){
