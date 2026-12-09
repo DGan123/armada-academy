@@ -159,7 +159,7 @@ export default {async scheduled(controller,env){await runEventReminders(env,tele
       }
       if(notificationId){
         if(!['GET','POST'].includes(request.method))return json({error:'Method not allowed'},405,cors);
-        try{return json(await(request.method==='GET'?notificationStatus(env,notificationId):configureNotifications(env,notificationId,await readJSON(request,4000),telegram)),200,cors)}catch(error){if([400,404,409].includes(error.status))return json({error:error.message},error.status,cors);throw error}
+        try{return json(await(request.method==='GET'?notificationStatus(env,notificationId):configureNotifications(env,notificationId,await readJSON(request,100000),telegram)),200,cors)}catch(error){if([400,404,409].includes(error.status))return json({error:error.message},error.status,cors);throw error}
       }
       if(url.pathname==='/api/admin/events'||eventId){
         if(!eventId&&request.method==='GET'){
