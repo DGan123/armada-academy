@@ -471,6 +471,7 @@ test('reminders accept custom intervals, send once when due and announce live at
     assert.equal(sent.length,1);assert.match(sent[0].text,/60 мин/);
     for(const minute of [30,15,7,0])await runEventReminders(env,telegram,Date.parse(event.startsAt)-minute*60000);
     assert.equal(sent.length,5);assert.match(sent[4].text,/Мы в эфире/);assert.equal(sent[4].reply_markup.inline_keyboard[0][0].url,event.joinUrl);
+    assert.ok(sent.every(body=>!body.ephemeral_message_parameters),'scheduled event reminders stay public');
     await configureNotifications(env,event.id,{action:'schedule',minutes:[60,30,15,0,7]},telegram,clock);
     await runEventReminders(env,telegram,Date.parse(event.startsAt));assert.equal(sent.length,5);
     for(const minutes of [[-1],[0.5],[10081],['15'],Array.from({length:9},(_,i)=>i),null])await assert.rejects(configureNotifications(env,event.id,{action:'schedule',minutes},telegram,clock));
@@ -581,4 +582,66 @@ test('reminder text API validates payloads, allows long Cyrillic text and reject
     assert.ok(eventMessage(event,'reminder',60,texts).text.length<4096);
     const response=await(await worker.fetch(req('/api/events'),env)).json();assert.ok(!JSON.stringify(response).includes('alert(1)'));
   }finally{env.DB.close()}
+});
+
+test('group commands and callback menus target only the invoking user, including VPN photos',async()=>{
+  const env=environment(),before=globalThis.fetch,sent=[];env.VPN_CONFIG_URL='https://vpn.example/s/test-only-config';
+  globalThis.fetch=async(url,options)=>{sent.push({method:url.split('/').at(-1),body:options.body instanceof FormData?options.body:JSON.parse(options.body)});return Response.json({ok:true,result:{message_id:0,ephemeral_message_id:99}})};
+  const deliver=body=>worker.fetch(new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':env.WEBHOOK_SECRET},body:JSON.stringify(body)}),env);
+  let id=7000;
+  try{
+    for(const user of [51,52])for(const command of ['start','learn','help','id','vpn']){
+      sent.length=0;const eid=++id;
+      const response=await deliver({update_id:id,message:{message_id:0,ephemeral_message_id:eid,message_thread_id:7,chat:{id:-100111,type:'supergroup'},from:{id:user},text:'/'+command+'@armadacommunityhub_bot'}});
+      assert.equal(response.status,200);assert.ok(sent.length>0);
+      for(const {method,body} of sent){
+        assert.ok(['sendMessage','sendPhoto'].includes(method));
+        const field=key=>body instanceof FormData?(key==='chat_id'?Number(body.get(key)):JSON.parse(body.get(key))):body[key];
+        assert.equal(field('chat_id'),-100111);
+        assert.deepEqual(field('ephemeral_message_parameters'),{receiver_user_id:user});
+        assert.deepEqual(field('reply_parameters'),{ephemeral_message_id:eid});
+        assert.equal(field('message_thread_id'),7);
+        assert.ok(!body.reply_markup?.keyboard);assert.ok(!body.reply_markup?.inline_keyboard.flat().some(b=>b.web_app));
+      }
+      if(command==='id')assert.equal(sent[0].body.text,`Ваш Telegram ID: ${user}`);
+      if(command==='start')assert.equal(sent[0].body.reply_markup.inline_keyboard.flat().length,6);
+      if(command==='vpn'){
+        assert.deepEqual(sent.map(s=>s.method),['sendMessage','sendPhoto','sendPhoto']);
+        for(const [i,item] of sent.slice(1).entries())assert.deepEqual(Buffer.from(await item.body.get('photo').arrayBuffer()),Buffer.from(vpnImages[i],'base64'));
+      }
+    }
+    for(const action of ['group:menu','group:crypto','group:vpn']){
+      sent.length=0;const query='query-'+(++id);
+      assert.equal((await deliver({update_id:id,callback_query:{id:query,data:action,from:{id:52},message:{chat:{id:-100111,type:'supergroup'},receiver_user:{id:52}}}})).status,200);
+      assert.equal(sent[0].method,'answerCallbackQuery');assert.equal(sent[0].body.callback_query_id,query);
+      for(const {body} of sent.slice(1))assert.deepEqual(body instanceof FormData?JSON.parse(body.get('ephemeral_message_parameters')):body.ephemeral_message_parameters,{receiver_user_id:52,callback_query_id:query});
+      if(action==='group:crypto')assert.match(sent[1].body.text,/Как купить криптовалюту/);
+    }
+  }finally{globalThis.fetch=before;env.DB.close()}
+});
+
+test('group privacy ignores discussion, other bots, anonymous senders and mismatched private callbacks',async()=>{
+  const env=environment(),before=globalThis.fetch;let calls=0,id=8000;
+  globalThis.fetch=async()=>{calls++;return Response.json({ok:true,result:true})};
+  const base={chat:{id:-100111,type:'supergroup'},from:{id:51},text:'/start',ephemeral_message_id:5};
+  const deliver=body=>worker.fetch(new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':env.WEBHOOK_SECRET},body:JSON.stringify({update_id:++id,...body})}),env);
+  try{
+    for(const changes of [{text:'/start@another_bot'},{text:'Привет всем'},{text:'VPN'},{text:'/admin'},{sender_chat:{id:-100111}},{from:{id:51,is_bot:true}},{from:{id:0}},{chat:{id:51,type:'group'}}])await deliver({message:{...base,...changes}});
+    for(const changes of [{data:'unknown'},{data:'constructor'},{message:{chat:base.chat,receiver_user:{id:52}}}])await deliver({callback_query:{id:'query',data:'group:vpn',from:{id:51},message:{chat:base.chat},...changes}});
+    assert.equal(calls,0);
+  }finally{globalThis.fetch=before;env.DB.close()}
+});
+
+test('legacy group commands are removed when permitted; rejected private delivery has no public fallback',async()=>{
+  const env=environment(),before=globalThis.fetch,sent=[];let id=9000;
+  globalThis.fetch=async(url,options)=>{sent.push({method:url.split('/').at(-1),body:JSON.parse(options.body)});return Response.json({ok:false,error_code:400,description:'unavailable'},{status:400})};
+  const body={update_id:id,message:{message_id:15,chat:{id:-100111,type:'supergroup'},from:{id:51},text:'/id@armadacommunityhub_bot'}};
+  const deliver=()=>worker.fetch(new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':env.WEBHOOK_SECRET},body:JSON.stringify(body)}),env);
+  try{
+    assert.equal((await deliver()).status,200);
+    assert.deepEqual(sent.map(s=>s.method),['deleteMessage','sendMessage']);
+    assert.deepEqual(sent[0].body,{chat_id:-100111,message_id:15});
+    assert.deepEqual(sent[1].body.ephemeral_message_parameters,{receiver_user_id:51});
+    await deliver();assert.equal(sent.length,2,'rejected ephemeral response is not retried endlessly');
+  }finally{globalThis.fetch=before;env.DB.close()}
 });
