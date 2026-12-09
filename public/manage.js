@@ -18,7 +18,7 @@ export function mountEventManager(panel,api){
   let offset=0,events=[],version=0,editing=null,saving=false;
   panel.innerHTML='<div id="event-editor"></div><div class="section-head"><h2>Все мероприятия</h2><button class="btn secondary" id="manage-events-refresh">Обновить</button></div><div id="manage-events-list" aria-live="polite"></div>';
   const editor=panel.querySelector('#event-editor'),list=panel.querySelector('#manage-events-list');
-  function form(event){editing=event?.id||null;editor.innerHTML=eventForm(event);requirements()}
+  function form(event){editing=event?.id||null;editor.innerHTML=eventForm(event)+'<div id="event-notifications"></div>';requirements();if(event?.id){const box=editor.querySelector('#event-notifications');mountNotifications(box,api,event);editor.querySelector('#event-form').addEventListener('input',()=>{box.hidden=true})}}
   function requirements(){const f=editor.querySelector('form');f.elements.location.required=f.elements.format.value==='offline';f.elements.joinUrl.required=f.elements.format.value==='online'}
   async function load(){const current=++version;list.innerHTML='<div class="notice">Загрузка мероприятий…</div>';try{const data=await api(`/api/admin/events?offset=${offset}`);if(!panel.isConnected||current!==version)return;events=data.events;list.innerHTML=events.length?events.map(e=>`<div class="manage-event-row"><div><span class="event-badge">${e.published?'Опубликовано':'Черновик'} · ${e.format==='online'?'Онлайн':'Офлайн'}</span><h3>${esc(e.title)}</h3><p>${esc(eventTime(e.startsAt))}</p></div><button class="btn secondary" data-edit-event="${esc(e.id)}">Редактировать</button></div>`).join('')+`<div class="admin-pagination"><button class="btn secondary" data-manage-page="${Math.max(0,offset-data.limit)}" ${offset===0?'disabled':''}>Назад</button><span class="muted">${offset+1}–${offset+events.length} из ${data.total}</span><button class="btn secondary" data-manage-page="${offset+data.limit}" ${offset+data.limit>=data.total?'disabled':''}>Далее</button></div>`:'<div class="notice">Мероприятий пока нет. Создайте первое в форме выше.</div>'}catch(error){if(panel.isConnected&&current===version)list.innerHTML=`<div class="notice" role="alert">${esc(error.message)}<br><button class="btn secondary" id="manage-events-retry">Повторить</button></div>`}}
   panel.addEventListener('change',e=>{if(e.target.name==='format')requirements()});
@@ -31,4 +31,38 @@ export function mountEventManager(panel,api){
     try{const response=await api('/api/admin/events'+(editing?'/'+editing:''),{method:editing?'PUT':'POST',body:JSON.stringify(data)});if(!panel.isConnected)return;form(response.event);editor.querySelector('.form-status').textContent=data.published?'Мероприятие опубликовано для участников.':'Черновик сохранён. Участники его не видят.';load()}catch(error){status.textContent=error.message}finally{saving=false;button.disabled=false}
   });
   form();load();
+}
+
+function mountNotifications(box,api,event){
+  const endpoint='/api/admin/events/'+event.id+'/notifications';
+  let busy=false;
+  const labels={pending:'Запланировано',sending:'Отправляется',sent:'Отправлено',failed:'Ошибка отправки',unknown:'Проверьте доставку в группе',cancelled:'Отменено',expired:'Пропущено: время истекло'};
+  function render(data,message=''){
+    if(!box.isConnected)return;
+    const preset=[60,30,15,0],chosen=data.minutes||[],custom=chosen.filter(n=>!preset.includes(n));
+    const announcement=data.deliveries.find(d=>d.kind==='announcement');
+    const blocked=announcement&&['sent','sending','unknown'].includes(announcement.status);
+    const eligible=event.published&&event.format==='online'&&Date.parse(event.startsAt)>Date.now();
+    const disabled=!eligible||!data.target;
+    box.innerHTML=`<section class="notice manage-form notification-panel"><h3>Сообщения в группу</h3><p>${data.target?'Группа: <strong>'+esc(data.target.title)+'</strong>':'Группа пока не подключена. Добавьте @armadacommunityhub_bot в чат Armada Community, разрешите отправку сообщений и от имени администратора академии отправьте в группе команду <code>/connectevents@armadacommunityhub_bot</code>.'}</p><p class="muted">Анонс отправляется только по кнопке. Напоминания включаются вместе с ним или отдельно кнопкой «Сохранить напоминания». Сохранение самого мероприятия ничего не отправляет.</p>${!eligible?'<p>Сначала сохраните опубликованное онлайн-мероприятие с будущей датой.</p>':''}<fieldset ${disabled?'disabled':''}><legend>Когда напоминать участникам</legend>${preset.map(n=>`<label class="manage-checkbox"><input type="checkbox" name="reminder" value="${n}" ${chosen.includes(n)?'checked':''}> ${n===0?'Мы в эфире — в момент начала':n===60?'За 1 час':'За '+n+' минут'}</label>`).join('')}<label>Другие интервалы до начала, в минутах<input name="custom-reminders" value="${esc(custom.join(', '))}" inputmode="numeric" placeholder="Например: 5, 120" maxlength="60"></label><p class="muted">Можно выбрать несколько интервалов, всего до 8. Максимум — 7 дней (10080 минут). Время мероприятия — МСК. Отправка с точностью примерно до минуты; прошедшие интервалы пропускаются.</p></fieldset><div class="manage-actions"><button class="btn" type="button" data-notification="announce" ${disabled||blocked?'disabled':''}>${announcement?.status==='sent'?'Анонс отправлен':announcement?.status==='failed'?'Повторить отправку анонса':'Отправить в группу'}</button><button class="btn secondary" type="button" data-notification="schedule" ${disabled?'disabled':''}>Сохранить напоминания</button><button class="btn secondary" type="button" data-notification="cancel">Отключить напоминания</button><button class="btn secondary" type="button" data-notification="refresh">Обновить статус</button></div><p role="status" class="form-status">${esc(message)}</p>${data.deliveries.length?'<h4>История и расписание</h4>'+data.deliveries.map(d=>`<p>${d.kind==='announcement'?'Анонс':d.minutes===0?'Мы в эфире':'За '+d.minutes+' мин.'} · ${esc(eventTime(new Date(d.dueAt).toISOString()))}<br><strong>${esc(labels[d.status]||d.status)}</strong>${d.error?'<br>'+esc(d.error):''}</p>`).join(''):''}<p class="muted">При переносе даты, скрытии мероприятия или смене формата оставшиеся напоминания отменяются. После переноса настройте их заново. Уже отправленные сообщения останутся в группе.</p></section>`;
+  }
+  async function load(){box.innerHTML='<div class="notice">Загрузка настроек рассылки…</div>';try{render(await api(endpoint))}catch(error){if(box.isConnected)box.innerHTML=`<div class="notice">${esc(error.message)} <button class="btn secondary" type="button" data-notification="refresh">Повторить</button></div>`}}
+  box.addEventListener('click',async e=>{
+    const button=e.target.closest('[data-notification]');if(!button||busy)return;
+    const action=button.dataset.notification;
+    if(action==='refresh'){load();return}
+    const status=box.querySelector('[role=status]');let minutes=[];
+    if(action!=='cancel'){
+      minutes=[...box.querySelectorAll('[name=reminder]:checked')].map(x=>Number(x.value));
+      const custom=box.querySelector('[name=custom-reminders]').value.trim();
+      if(custom){const parts=custom.split(/[,;\s]+/);if(parts.some(x=>!/^\d+$/.test(x))){status.textContent='Укажите целые минуты через запятую.';return}minutes.push(...parts.map(Number))}
+      minutes=[...new Set(minutes)];
+      if(minutes.length>8||minutes.some(n=>n<0||n>10080)){status.textContent='Выберите до 8 интервалов от 0 до 10080 минут.';return}
+    }
+    busy=true;box.querySelectorAll('button').forEach(b=>b.disabled=true);status.textContent=action==='announce'?'Отправляем анонс…':'Сохраняем расписание…';
+    try{const data=await api(endpoint,{method:'POST',body:JSON.stringify({action,minutes})});const announcement=data.deliveries.find(d=>d.kind==='announcement');render(data,action==='cancel'?'Оставшиеся напоминания отключены.':action==='announce'?(announcement?.status==='sent'?'Анонс отправлен. Выбранные будущие напоминания запланированы.':'Результат отправки — в истории ниже.'): 'Будущие напоминания сохранены. Уже прошедшие интервалы не отправляются.')}
+    catch(error){status.textContent=error.message;const retry=document.createElement('button');retry.type='button';retry.className='btn secondary';retry.dataset.notification='refresh';retry.textContent='Обновить статус';status.append(' ',retry)}
+    finally{busy=false}
+  });
+  load();
 }
