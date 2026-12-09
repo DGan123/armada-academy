@@ -584,47 +584,20 @@ test('reminder text API validates payloads, allows long Cyrillic text and reject
   }finally{env.DB.close()}
 });
 
-test('group commands and callback menus target only the invoking user, including VPN photos',async()=>{
-  const env=environment(),before=globalThis.fetch,sent=[];env.VPN_CONFIG_URL='https://vpn.example/s/test-only-config';
-  globalThis.fetch=async(url,options)=>{sent.push({method:url.split('/').at(-1),body:options.body instanceof FormData?options.body:JSON.parse(options.body)});return Response.json({ok:true,result:{message_id:0,ephemeral_message_id:99}})};
-  const deliver=body=>worker.fetch(new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':env.WEBHOOK_SECRET},body:JSON.stringify(body)}),env);
-  let id=7000;
+test('groups ignore user commands and old callback menus, including pinned admins',async()=>{
+  const env=environment(),before=globalThis.fetch;let calls=0,id=7000;
+  globalThis.fetch=async()=>{calls++;return Response.json({ok:true,result:true})};
+  const deliver=body=>worker.fetch(new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':env.WEBHOOK_SECRET},body:JSON.stringify({update_id:++id,...body})}),env);
   try{
-    for(const user of [51,52])for(const command of ['start','learn','help','id','vpn']){
-      sent.length=0;const eid=++id;
-      const response=await deliver({update_id:id,message:{message_id:0,ephemeral_message_id:eid,message_thread_id:7,chat:{id:-100111,type:'supergroup'},from:{id:user},text:'/'+command+'@armadacommunityhub_bot'}});
-      assert.equal(response.status,200);assert.ok(sent.length>0);
-      for(const {method,body} of sent){
-        assert.ok(['sendMessage','sendRichMessage'].includes(method));
-        const field=key=>body instanceof FormData?(key==='chat_id'?Number(body.get(key)):JSON.parse(body.get(key))):body[key];
-        assert.equal(field('chat_id'),-100111);
-        assert.deepEqual(field('ephemeral_message_parameters'),{receiver_user_id:user});
-        assert.deepEqual(field('reply_parameters'),{ephemeral_message_id:eid});
-        assert.equal(field('message_thread_id'),7);
-        assert.ok(!body.reply_markup?.keyboard);assert.ok(!body.reply_markup?.inline_keyboard.flat().some(b=>b.web_app));
+    await worker.fetch(req('/api/me'),env);
+    for(const type of ['group','supergroup'])for(const user of [51,12345]){
+      const chat={id:-100111,type};
+      for(const text of ['/start','/learn','/vpn','/help','/id','/admin','/claimadmin','/start@armadacommunityhub_bot','/learn@armadacommunityhub_bot','/vpn@armadacommunityhub_bot','/help@armadacommunityhub_bot','/id@armadacommunityhub_bot','🏠 Главное меню','VPN']){
+        for(const extra of [{message_id:15},{message_id:0,ephemeral_message_id:19}])assert.equal((await deliver({message:{chat,from:{id:user},text,...extra}})).status,200);
       }
-      if(command==='id')assert.equal(sent[0].body.text,`Ваш Telegram ID: ${user}`);
-      if(command==='start')assert.equal(sent[0].body.reply_markup.inline_keyboard.flat().length,6);
-      if(command==='vpn'){
-        assert.deepEqual(sent.map(s=>s.method),['sendRichMessage'],'one private message contains both photos and the complete guide');
-        const form=sent[0].body,rich=JSON.parse(form.get('rich_message'));
-        assert.match(rich.html,/^<tg-collage><img src="tg:\/\/photo\?id=photo0"\/><img src="tg:\/\/photo\?id=photo1"\/><\/tg-collage>/);
-        assert.ok(rich.html.includes('<pre>'+env.VPN_CONFIG_URL+'</pre>'));
-        assert.ok(rich.html.includes('7. Нажмите'));assert.ok(rich.html.includes('смените страну.'));
-        for(const [i,photo] of vpnImages.entries()){
-          assert.deepEqual(rich.media[i],{id:'photo'+i,media:{type:'photo',media:'attach://photo'+i}});
-          assert.deepEqual(Buffer.from(await form.get('photo'+i).arrayBuffer()),Buffer.from(photo,'base64'));
-        }
-      }
+      for(const data of ['group:menu','group:vpn','group:crypto','vpn:guide'])assert.equal((await deliver({callback_query:{id:'query-'+id,data,from:{id:user},message:{chat}}})).status,200);
     }
-    for(const action of ['group:menu','group:crypto','group:vpn']){
-      sent.length=0;const query='query-'+(++id);
-      assert.equal((await deliver({update_id:id,callback_query:{id:query,data:action,from:{id:52},message:{chat:{id:-100111,type:'supergroup'},receiver_user:{id:52}}}})).status,200);
-      assert.equal(sent[0].method,'answerCallbackQuery');assert.equal(sent[0].body.callback_query_id,query);
-      for(const {body} of sent.slice(1))assert.deepEqual(body instanceof FormData?JSON.parse(body.get('ephemeral_message_parameters')):body.ephemeral_message_parameters,{receiver_user_id:52,callback_query_id:query});
-      if(action==='group:crypto')assert.match(sent[1].body.text,/Как купить криптовалюту/);
-      if(action==='group:vpn')assert.deepEqual(sent.map(s=>s.method),['answerCallbackQuery','sendRichMessage']);
-    }
+    assert.equal(calls,0,'no replies, callback answers, deletions or VPN delivery in groups');
   }finally{globalThis.fetch=before;env.DB.close()}
 });
 
@@ -640,16 +613,16 @@ test('group privacy ignores discussion, other bots, anonymous senders and mismat
   }finally{globalThis.fetch=before;env.DB.close()}
 });
 
-test('legacy group commands are removed when permitted; rejected private delivery has no public fallback',async()=>{
-  const env=environment(),before=globalThis.fetch,sent=[];let id=9000;
-  globalThis.fetch=async(url,options)=>{sent.push({method:url.split('/').at(-1),body:JSON.parse(options.body)});return Response.json({ok:false,error_code:400,description:'unavailable'},{status:400})};
-  const body={update_id:id,message:{message_id:15,chat:{id:-100111,type:'supergroup'},from:{id:51},text:'/id@armadacommunityhub_bot'}};
+test('rejected administrator group confirmation never falls back to public delivery',async()=>{
+  const env=environment(),before=globalThis.fetch,sent=[];
+  globalThis.fetch=async(url,options)=>{const method=url.split('/').at(-1);sent.push({method,body:JSON.parse(options.body)});if(method==='getMe')return Response.json({ok:true,result:{id:123}});if(method==='getChatMember')return Response.json({ok:true,result:{status:'member'}});return Response.json({ok:false,error_code:400},{status:400})};
+  const body={update_id:9000,message:{message_id:15,chat:{id:-100111,type:'supergroup'},from:{id:12345},text:'/connectevents@armadacommunityhub_bot'}};
   const deliver=()=>worker.fetch(new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':env.WEBHOOK_SECRET},body:JSON.stringify(body)}),env);
   try{
+    await worker.fetch(req('/api/me'),env);
     assert.equal((await deliver()).status,200);
-    assert.deepEqual(sent.map(s=>s.method),['deleteMessage','sendMessage']);
-    assert.deepEqual(sent[0].body,{chat_id:-100111,message_id:15});
-    assert.deepEqual(sent[1].body.ephemeral_message_parameters,{receiver_user_id:51});
-    await deliver();assert.equal(sent.length,2,'rejected ephemeral response is not retried endlessly');
+    assert.deepEqual(sent.map(s=>s.method),['deleteMessage','getMe','getChatMember','sendMessage']);
+    assert.deepEqual(sent.at(-1).body.ephemeral_message_parameters,{receiver_user_id:12345});
+    await deliver();assert.equal(sent.length,4,'permanent rejection does not trigger repeated replies');
   }finally{globalThis.fetch=before;env.DB.close()}
 });
