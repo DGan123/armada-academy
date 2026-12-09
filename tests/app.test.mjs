@@ -12,7 +12,7 @@ import { vpnImages } from '../server/vpn-images.mjs';
 const token='123:test-token-for-unit-tests';
 const now=Math.floor(Date.now()/1000);
 function signed({user={id:12345,first_name:'Test',username:'ArmadaCommunitySUPPORT'},time=now}={}){const data=new URLSearchParams({auth_date:String(time),user:JSON.stringify(user),query_id:'test-query'});const check=[...data].sort(([a],[b])=>a<b?-1:1).map(([k,v])=>`${k}=${v}`).join('\n');const secret=createHmac('sha256','WebAppData').update(token).digest();data.set('hash',createHmac('sha256',secret).update(check).digest('hex'));return data.toString();}
-function db(){const sql=new DatabaseSync(':memory:');for(const file of ['0001_init.sql','0002_events.sql'])sql.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'));return {prepare(query){let params=[];return {bind(...values){params=values;return this},async first(){return sql.prepare(query).get(...params)||null},async all(){return {results:sql.prepare(query).all(...params)}},async run(){return sql.prepare(query).run(...params)}}},async batch(statements){sql.exec('BEGIN');try{const results=[];for(const stmt of statements)results.push(await stmt.run());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}},close(){sql.close()}}}
+function db(){const sql=new DatabaseSync(':memory:');for(const file of ['0001_init.sql','0002_events.sql','0003_event_notifications.sql'])sql.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'));return {prepare(query){let params=[];return {bind(...values){params=values;return this},async first(){return sql.prepare(query).get(...params)||null},async all(){return {results:sql.prepare(query).all(...params)}},async run(){return sql.prepare(query).run(...params)}}},async batch(statements){sql.exec('BEGIN');try{const results=[];for(const stmt of statements)results.push(await stmt.run());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}},close(){sql.close()}}}
 function environment(){return {DB:db(),BOT_TOKEN:token,APP_URL:'https://example.github.io/armada-academy/',ADMIN_USERNAME:'ArmadaCommunitySUPPORT',ALLOW_ADMIN_BOOTSTRAP:'true',WEBHOOK_SECRET:'secret-webhook-value'}}
 const req=(path,method='GET',body,auth=signed())=>new Request('https://worker.example'+path,{method,headers:{Authorization:'tma '+auth,Origin:'https://example.github.io','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
 test('Telegram signature accepts genuine initData and rejects tampering, duplicate keys, expiry and future timestamps',async()=>{
@@ -426,4 +426,106 @@ test('event validation and paging reject malformed input and never leak drafts',
     assert.equal(first.total,22);assert.equal(first.events.length,20);assert.equal(second.events.length,2);assert.equal(new Set([...first.events,...second.events].map(e=>e.id)).size,22);
     for(const query of ['offset=-1','offset=bad','format=unknown'])assert.equal((await worker.fetch(publicRequest('/api/events?'+query),env)).status,400);
   }finally{env.DB.close()}
+});
+
+// Notifications run with an isolated database and fake Telegram responses only.
+import { configureNotifications, runEventReminders, notificationStatus, eventMessage, saveEvent } from '../server/events.mjs';
+async function notificationFixture(){
+  const env=environment();
+  await env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?)').bind('events:target',JSON.stringify({id:'-100111',title:'Test group'})).run();
+  const clock=Date.parse('2030-01-01T10:00:00Z');
+  const event=await saveEvent(env,{title:'Test <b>event</b>',description:'Description',format:'online',startsAt:new Date(clock+2*3600000).toISOString(),location:'',joinUrl:'https://example.com/join',published:true});
+  return {env,clock,event};
+}
+test('event announcements require explicit action, verified admin and connected group',async()=>{
+  const {env,event}=await notificationFixture();const fetchBefore=globalThis.fetch;let sends=0;
+  globalThis.fetch=async()=>{sends++;return Response.json({ok:true,result:{message_id:123}})};
+  try{
+    const path='/api/admin/events/'+event.id+'/notifications';
+    const member=signed({user:{id:99,first_name:'Member'}});
+    assert.equal((await worker.fetch(req(path,'GET',null,member),env)).status,403);
+    assert.equal((await worker.fetch(req(path,'POST',{action:'announce',minutes:[]},member),env)).status,403);
+    assert.equal(sends,0);
+    await worker.fetch(req('/api/me'),env);
+    assert.equal((await worker.fetch(req(path),env)).status,200);
+    await worker.fetch(req('/api/admin/events/'+event.id,'PUT',{...event,title:'Updated'}),env);
+    assert.equal(sends,0);
+    assert.equal((await worker.fetch(req(path,'POST',{action:'announce',minutes:[60,30,15,0]}),env)).status,200);
+    assert.equal(sends,1);
+    await worker.fetch(req(path,'POST',{action:'announce',minutes:[60,30,15,0]}),env);
+    assert.equal(sends,1);
+    const publicResponse=await(await worker.fetch(req('/api/events'),env)).json();
+    assert.ok(!JSON.stringify(publicResponse).includes('-100111'));
+    await env.DB.prepare("DELETE FROM settings WHERE key='events:target'").run();
+    assert.equal((await worker.fetch(req(path,'POST',{action:'schedule',minutes:[15]}),env)).status,409);
+  }finally{globalThis.fetch=fetchBefore;env.DB.close()}
+});
+test('reminders accept custom intervals, send once when due and announce live at start',async()=>{
+  const {env,event,clock}=await notificationFixture();const sent=[];const telegram=async(_,method,body)=>{sent.push(body);return {message_id:sent.length}};
+  try{
+    await configureNotifications(env,event.id,{action:'schedule',minutes:[60,30,15,0,7,7]},telegram,clock);
+    assert.equal(sent.length,0);
+    const before=await notificationStatus(env,event.id);assert.equal(before.deliveries.length,5);
+    await runEventReminders(env,telegram,clock+3599000);assert.equal(sent.length,0);
+    await Promise.all([runEventReminders(env,telegram,clock+3600000),runEventReminders(env,telegram,clock+3600000)]);
+    assert.equal(sent.length,1);assert.match(sent[0].text,/60 мин/);
+    for(const minute of [30,15,7,0])await runEventReminders(env,telegram,Date.parse(event.startsAt)-minute*60000);
+    assert.equal(sent.length,5);assert.match(sent[4].text,/Мы в эфире/);assert.equal(sent[4].reply_markup.inline_keyboard[0][0].url,event.joinUrl);
+    await configureNotifications(env,event.id,{action:'schedule',minutes:[60,30,15,0,7]},telegram,clock);
+    await runEventReminders(env,telegram,Date.parse(event.startsAt));assert.equal(sent.length,5);
+    for(const minutes of [[-1],[0.5],[10081],['15'],Array.from({length:9},(_,i)=>i),null])await assert.rejects(configureNotifications(env,event.id,{action:'schedule',minutes},telegram,clock));
+  }finally{env.DB.close()}
+});
+test('cancel, reschedule and unpublish suppress pending reminders; missed times do not flood chat',async()=>{
+  const {env,event,clock}=await notificationFixture();let sends=0;const telegram=async()=>{sends++;return {message_id:sends}};
+  try{
+    await configureNotifications(env,event.id,{action:'schedule',minutes:[60,0]},telegram,clock);
+    await configureNotifications(env,event.id,{action:'cancel'},telegram,clock);
+    await runEventReminders(env,telegram,clock+3600000);assert.equal(sends,0);
+    await configureNotifications(env,event.id,{action:'schedule',minutes:[60,0]},telegram,clock);
+    await saveEvent(env,{...event,startsAt:new Date(clock+3*3600000).toISOString()},event.id);
+    await runEventReminders(env,telegram,clock+3600000);assert.equal(sends,0);
+    await configureNotifications(env,event.id,{action:'schedule',minutes:[60,0]},telegram,clock);
+    await saveEvent(env,{...event,published:false},event.id);
+    await runEventReminders(env,telegram,clock+2*3600000);assert.equal(sends,0);
+    await assert.rejects(configureNotifications(env,event.id,{action:'announce',minutes:[]},telegram,clock));
+    await saveEvent(env,event,event.id);
+    await configureNotifications(env,event.id,{action:'schedule',minutes:[60,0]},telegram,clock+90*60000);
+    assert.equal((await notificationStatus(env,event.id)).deliveries.filter(d=>d.status==='pending').length,1);
+    await runEventReminders(env,telegram,clock+3*3600000);assert.equal(sends,0);
+    assert.ok((await notificationStatus(env,event.id)).deliveries.some(d=>d.status==='expired'));
+  }finally{env.DB.close()}
+});
+test('ambiguous delivery never auto-retries; explicit Telegram rejection may be retried',async()=>{
+  const {env,event,clock}=await notificationFixture();let attempts=0;
+  const uncertain=async()=>{attempts++;throw new Error('timeout')};
+  try{
+    await configureNotifications(env,event.id,{action:'announce',minutes:[]},uncertain,clock);
+    await configureNotifications(env,event.id,{action:'announce',minutes:[]},uncertain,clock);
+    assert.equal(attempts,1);assert.equal((await notificationStatus(env,event.id)).deliveries[0].status,'unknown');
+    const other=await saveEvent(env,{...event,title:'Second event'});
+    const rejected=async()=>{attempts++;throw Object.assign(new Error('Forbidden'),{telegramRejected:true})};
+    await configureNotifications(env,other.id,{action:'announce',minutes:[]},rejected,clock);
+    assert.equal((await notificationStatus(env,other.id)).deliveries[0].status,'failed');
+    await configureNotifications(env,other.id,{action:'announce',minutes:[]},async()=>({message_id:7}),clock);
+    assert.equal((await notificationStatus(env,other.id)).deliveries[0].status,'sent');
+  }finally{env.DB.close()}
+});
+test('group connection accepts only pinned admins in groups and cannot be overwritten elsewhere',async()=>{
+  const env=environment(),fetchBefore=globalThis.fetch;let sent=0,update=100;
+  globalThis.fetch=async url=>Response.json({ok:true,result:url.endsWith('/getMe')?{id:123}:url.endsWith('/getChatMember')?{status:'member'}:{message_id:++sent}});
+  const invoke=(id,chat=-100222,extra={})=>worker.fetch(new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':env.WEBHOOK_SECRET},body:JSON.stringify({update_id:update++,message:{chat:{id:chat,type:'supergroup',title:'Test'},from:{id,username:'ArmadaCommunitySUPPORT'},text:'/connectevents@armadacommunityhub_bot',...extra}})}),env);
+  try{
+    await invoke(77);assert.equal(sent,0);
+    await worker.fetch(req('/api/me'),env);
+    await invoke(12345,-100222,{sender_chat:{id:-100222}});assert.equal(sent,0);
+    await invoke(12345);assert.equal(sent,1);
+    await invoke(12345,-100333);
+    const target=JSON.parse((await env.DB.prepare("SELECT value FROM settings WHERE key='events:target'").first()).value);
+    assert.equal(target.id,'-100222');
+  }finally{globalThis.fetch=fetchBefore;env.DB.close()}
+});
+test('event messages preserve literal text and remain below Telegram size limit',()=>{
+  const event={title:'<script>Test</script>',description:'😀'.repeat(2000),startsAt:'2030-01-01T12:00:00Z',joinUrl:'https://example.com'};
+  const msg=eventMessage(event,'announcement',0);assert.equal(msg.parse_mode,undefined);assert.ok(msg.text.length<4096);assert.match(msg.text,/<script>Test<\/script>/);
 });
