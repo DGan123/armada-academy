@@ -34,27 +34,24 @@ export async function sendVpnGuide(env,chatId,telegram,ephemeral=null){
     return;
   }
   const text=vpnInstructions(env.VPN_CONFIG_URL);
-  if(ephemeral){
-    // Albums do not support ephemeral delivery. Every photo must be private too.
-    await telegram(env,'sendMessage',{chat_id:chatId,text,parse_mode:'HTML',link_preview_options:{is_disabled:true},...ephemeral});
-    for(const [i,base64] of vpnImages.entries()){
-      const form=new FormData();
-      form.set('chat_id',String(chatId));
-      for(const [key,value] of Object.entries(ephemeral))form.set(key,typeof value==='object'?JSON.stringify(value):String(value));
-      const raw=atob(base64),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
-      form.set('photo',new Blob([bytes],{type:'image/png'}),`happ-${i+1}.png`);
-      await telegram(env,'sendPhoto',form);
-    }
-    return;
-  }
   const form=new FormData();
   form.set('chat_id',String(chatId));
-  form.set('media',JSON.stringify(vpnImages.map((_,i)=>({type:'photo',media:`attach://photo${i}`}))));
+  if(ephemeral){
+    // A single rich message combines the original photos and the complete guide
+    // without the caption limit or a public media-album fallback.
+    for(const [key,value] of Object.entries(ephemeral))form.set(key,typeof value==='object'?JSON.stringify(value):String(value));
+    const guide=text.split(/(<pre>[\s\S]*?<\/pre>|<blockquote>[\s\S]*?<\/blockquote>)/).map(part=>{
+      if(part.startsWith('<pre>')||part.startsWith('<blockquote>'))return part;
+      return part.split(/\n{2,}/).map(p=>p.trim()).filter(Boolean).map(p=>`<p>${p.replaceAll('\n','<br>')}</p>`).join('');
+    }).join('');
+    const collage='<tg-collage>'+vpnImages.map((_,i)=>`<img src="tg://photo?id=photo${i}"/>`).join('')+'</tg-collage>';
+    form.set('rich_message',JSON.stringify({html:collage+guide,media:vpnImages.map((_,i)=>({id:`photo${i}`,media:{type:'photo',media:`attach://photo${i}`}}))}));
+  }else form.set('media',JSON.stringify(vpnImages.map((_,i)=>({type:'photo',media:`attach://photo${i}`}))));
   vpnImages.forEach((base64,i)=>{
     const raw=atob(base64),bytes=new Uint8Array(raw.length);
     for(let n=0;n<raw.length;n++)bytes[n]=raw.charCodeAt(n);
     form.set(`photo${i}`,new Blob([bytes],{type:'image/png'}),`happ-${i+1}.png`);
   });
-  await telegram(env,'sendMediaGroup',form);
-  await telegram(env,'sendMessage',{chat_id:chatId,text,parse_mode:'HTML',link_preview_options:{is_disabled:true}});
+  await telegram(env,ephemeral?'sendRichMessage':'sendMediaGroup',form);
+  if(!ephemeral)await telegram(env,'sendMessage',{chat_id:chatId,text,parse_mode:'HTML',link_preview_options:{is_disabled:true}});
 }
