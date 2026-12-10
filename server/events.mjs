@@ -1,6 +1,6 @@
 import { validateEvent, validateReminderTexts, notificationMessageParts, externalURL } from '../public/community-data.js';
 import { escapeHTML } from '../public/lib.js';
-const columns="id,title,description,format,starts_at AS startsAt,location,join_url AS joinUrl,published,updated_at AS updatedAt,COALESCE((SELECT value FROM settings WHERE key='events:photo:'||events.id),'') AS photoUrl,COALESCE((SELECT value FROM settings WHERE key='events:publish:'||events.id),'') AS publishAt";
+export const columns="id,title,description,format,starts_at AS startsAt,location,join_url AS joinUrl,published,updated_at AS updatedAt,COALESCE((SELECT value FROM settings WHERE key='events:photo:'||events.id),'') AS photoUrl,COALESCE((SELECT value FROM settings WHERE key='events:publish:'||events.id),'') AS publishAt,COALESCE((SELECT value FROM settings WHERE key='events:audience:'||events.id),'both') AS audience,COALESCE((SELECT value FROM settings WHERE key='events:released:'||events.id),'') AS released";
 export async function listEvents(env,url,admin=false){
   const offset=Number(url.searchParams.get('offset')||0),format=url.searchParams.get('format')||'';
   if(!Number.isSafeInteger(offset)||offset<0||!['','online','offline'].includes(format))throw new Error('Некорректный фильтр или номер страницы.');
@@ -22,6 +22,7 @@ export async function saveEvent(env,raw,id){
     guard=' AND EXISTS (SELECT 1 FROM events WHERE id=? AND updated_at=?)';guardArgs=[id,updatedAt];
     statements.push(env.DB.prepare("UPDATE events SET title=?,description=?,format=?,starts_at=?,location=?,join_url=?,published=?,updated_at=? WHERE id=? AND updated_at=? AND NOT EXISTS (SELECT 1 FROM event_deliveries WHERE event_id=? AND kind='announcement' AND status='sending')").bind(e.title,e.description,e.format,e.startsAt,e.location,e.joinUrl,Number(e.published),updatedAt,id,previous.updatedAt,id));
     const keepPublication=previous.publishAt&&previous.startsAt===e.startsAt&&previous.format===e.format&&!e.published;
+    if(!e.published&&!keepPublication)statements.push(env.DB.prepare('DELETE FROM settings WHERE key=?'+guard).bind('events:released:'+id,...guardArgs));
     if(previous.publishAt&&!keepPublication)statements.push(
       env.DB.prepare("UPDATE event_deliveries SET status='cancelled' WHERE event_id=? AND status='pending'"+guard).bind(id,...guardArgs),
       env.DB.prepare('DELETE FROM settings WHERE key=?'+guard).bind('events:publish:'+id,...guardArgs)
@@ -64,13 +65,13 @@ export function reminderMinutes(raw){
   if(!Array.isArray(raw)||raw.length>8||raw.some(n=>!Number.isInteger(n)||n<0||n>10080))throw fail('Выберите до 8 интервалов: от 0 до 10080 минут (7 дней).');
   return [...new Set(raw)].sort((a,b)=>b-a);
 }
-async function eventById(env,id){
+export async function eventById(env,id){
   const event=await env.DB.prepare(`SELECT ${columns} FROM events WHERE id=?`).bind(id).first();
   if(!event)throw fail('Мероприятие не найдено.',404);
   return event;
 }
-export async function notificationStatus(env,id){
-  const event=await eventById(env,id);
+export async function notificationStatus(env,id,knownEvent=null){
+  const event=knownEvent||await eventById(env,id);
   const saved=await env.DB.prepare('SELECT minutes FROM event_notifications WHERE event_id=?').bind(id).first();
   const rows=await env.DB.prepare("SELECT kind,minutes,starts_at AS startsAt,due_at AS dueAt,status,message_id AS messageId,error,COALESCE((SELECT json_extract(value,'$.status') FROM settings WHERE key='events:cleanup:'||event_deliveries.id),'') AS cleanupStatus FROM event_deliveries WHERE event_id=? ORDER BY due_at DESC LIMIT 50").bind(id).all();
   return {target:await notificationTarget(env),publishAt:event.publishAt,published:!!event.published,minutes:saved?JSON.parse(saved.minutes):[],texts:await reminderTexts(env,id),deliveries:rows.results};
@@ -101,19 +102,22 @@ async function deliver(env,id,telegram,now=Date.now()){
   const starts=Date.parse(event.startsAt);
   const scheduledPublication=job.kind==='announcement'&&event.publishAt===new Date(job.due_at).toISOString();
   if(scheduledPublication){
-    const valid=event.startsAt===job.starts_at&&target?.id===job.chat_id&&now<starts;
+    const valid=event.startsAt===job.starts_at&&(event.audience==='academy'?job.chat_id==='academy':target?.id===job.chat_id)&&now<starts;
     await env.DB.batch([
-      ...(valid?[env.DB.prepare('UPDATE events SET published=1,updated_at=MAX(updated_at+1,?) WHERE id=?').bind(now,event.id)]:[
+      ...(valid?[env.DB.prepare('UPDATE events SET published=?,updated_at=MAX(updated_at+1,?) WHERE id=?').bind(Number(event.audience!=='group'),now,event.id),env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind('events:released:'+event.id,'1')]:[
         env.DB.prepare("UPDATE event_deliveries SET status=? WHERE id=?").bind(now>=starts?'expired':'cancelled',id),
         env.DB.prepare("UPDATE event_deliveries SET status='cancelled' WHERE event_id=? AND kind='reminder' AND status='pending'").bind(event.id)
       ]),
       env.DB.prepare('DELETE FROM settings WHERE key=? AND value=?').bind('events:publish:'+event.id,event.publishAt)
     ]);
     if(!valid)return;
-    event.published=true;event.publishAt='';
+    event.published=event.audience!=='group';event.released='1';event.publishAt='';
+  }
+  if(event.audience==='academy'&&job.kind==='announcement'&&job.chat_id==='academy'&&!event.publishAt&&event.startsAt===job.starts_at&&(event.published||event.released==='1')){
+    await env.DB.prepare("UPDATE event_deliveries SET status='sent',error='' WHERE id=?").bind(id).run();return;
   }
   const stale=job.kind==='reminder'&&(now-job.due_at>5*60000||(job.minutes>0&&now>=starts));
-  if(!event.published||event.publishAt||event.startsAt!==job.starts_at||target?.id!==job.chat_id||stale){
+  if(!(event.published||event.released==='1')||event.publishAt||event.startsAt!==job.starts_at||target?.id!==job.chat_id||event.audience==='academy'||stale){
     await env.DB.prepare('UPDATE event_deliveries SET status=? WHERE id=?').bind(stale?'expired':'cancelled',id).run();return;
   }
   let result;
@@ -128,7 +132,8 @@ async function deliver(env,id,telegram,now=Date.now()){
     // Never automatically resend such a job and risk duplicate group messages.
     const definite=error.telegramRejected===true;
     await env.DB.prepare('UPDATE event_deliveries SET status=?,error=? WHERE id=?').bind(definite?'failed':'unknown',definite?'Telegram отклонил сообщение. Проверьте фотографию и права бота на отправку сообщений и фото.':'Доставка не подтверждена. Проверьте сообщения в группе; автоматического повтора не будет.',id).run();
-    if(scheduledPublication)await env.DB.prepare("UPDATE event_deliveries SET status='cancelled' WHERE event_id=? AND kind='reminder' AND status='pending'").bind(event.id).run();
+    if(job.kind==='announcement')await env.DB.prepare("UPDATE event_deliveries SET status='cancelled' WHERE event_id=? AND kind='reminder' AND status='pending'").bind(event.id).run();
+    if(job.kind==='announcement'&&event.audience==='group')await env.DB.prepare('DELETE FROM settings WHERE key=?').bind('events:released:'+event.id).run();
     return;
   }
   const sent=env.DB.prepare("UPDATE event_deliveries SET status='sent',message_id=?,error='' WHERE id=?").bind(result.message_id,id);
@@ -190,10 +195,10 @@ export async function configureNotifications(env,id,raw,telegram,now=Date.now())
     await saveTexts().run();
     return notificationStatus(env,id);
   }
-  const target=await notificationTarget(env);
+  const target=event.audience==='academy'?{id:'academy'}:await notificationTarget(env);
   if(!target)throw fail('Сначала подключите группу командой /connectevents@armadacommunityhub_bot.',409);
   const later=raw.action==='publish_later';
-  if(!later&&!event.published&&!event.publishAt)throw fail('Сначала опубликуйте мероприятие или запланируйте публикацию.');
+  if(!later&&!event.published&&event.released!=='1'&&!event.publishAt)throw fail('Сначала опубликуйте мероприятие или запланируйте публикацию.');
   if(Date.parse(event.startsAt)<=now)throw fail('Мероприятие уже началось. Укажите будущую дату.');
   let publishAt=event.publishAt;
   if(later){
@@ -202,7 +207,7 @@ export async function configureNotifications(env,id,raw,telegram,now=Date.now())
     if(!Number.isFinite(timestamp)||new Date(timestamp).toISOString()!==raw.publishAt||timestamp<=now||timestamp>=Date.parse(event.startsAt))throw fail('Укажите будущее время публикации раньше начала мероприятия.');
     publishAt=raw.publishAt;
   }else if(raw.action==='announce'&&publishAt)throw fail('Сначала отмените отложенную публикацию, чтобы отправить анонс сейчас.',409);
-  const minutes=reminderMinutes(raw.minutes);
+  const minutes=event.audience==='academy'?[]:reminderMinutes(raw.minutes);
   const announceId=id+':announcement',dueAt=later?Date.parse(publishAt):now;
   const queueAnnouncement=()=>env.DB.prepare("INSERT INTO event_deliveries (id,event_id,chat_id,kind,minutes,starts_at,due_at,status) VALUES (?,?,?,'announcement',0,?,?,'pending') ON CONFLICT(id) DO UPDATE SET status='pending',error='',due_at=excluded.due_at,starts_at=excluded.starts_at,chat_id=excluded.chat_id WHERE event_deliveries.status IN ('pending','failed','cancelled','expired')").bind(announceId,id,target.id,event.startsAt,dueAt);
   // All scheduling changes share the same transaction and a pending-job guard.

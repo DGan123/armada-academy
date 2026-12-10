@@ -20,6 +20,7 @@ export const pages={
 };
 export const original=structuredClone(originalModules);
 export const contentCatalog=[
+  ...[['vpn','VPN'],['exchanges','Биржи и кошельки'],['crypto','Покупка криптовалюты'],['banks','Банки: что важно знать'],['communication','Как общаться без VPN'],['navigation','Навигация по проекту']].map(([id,label])=>({key:'guide:'+id,label,group:'Инструкции бота',type:'guide'})),
   ...Object.entries(pages).map(([id,p])=>({key:`page:${id}`,label:p.label,group:'Вкладки',type:'page'})),
   ...original.flatMap(m=>[
     {key:`module:${m.id}`,label:m.title,group:'Модули',type:'module'},
@@ -38,23 +39,32 @@ export function defaultContent(key,reference={}){
   if(type==='quiz')return {questions:structuredClone(m.quiz)};
   if(type==='reference')return {title:id==='comparison'?'Сравнение финансовых продуктов':m.reference,body:(reference[id==='comparison'?'Сравнение финансовых продуктов':m.reference]||[]).join('\n\n'),media:[]};
   if(type==='glossary')return {terms:structuredClone(originalGlossary)};
+  if(type==='guide')return {title:contentEntry(key).label,body:'Материал готовится.',media:[],attachment:'original',attachmentUrl:''};
   throw new Error('Раздел не найден');
 }
 const text=(v,max,required=false)=>{if(typeof v!=='string'||v.length>max||(required&&!v.trim()))throw new Error(`Проверьте текст: максимум ${max} символов, обязательные поля не должны быть пустыми.`);return v.trim();};
-export function validateContent(key,raw){
+export function validateContent(key,raw,{draft=false}={}){
   const entry=contentEntry(key);if(!entry||!raw||typeof raw!=='object'||Array.isArray(raw))throw new Error('Неизвестный материал');
   const data={};
   if(entry.type==='quiz'){
     if(!Array.isArray(raw.questions)||raw.questions.length<1||raw.questions.length>20)throw new Error('В тесте должно быть от 1 до 20 вопросов.');
-    data.questions=raw.questions.map(q=>{if(!q||!Array.isArray(q.options)||q.options.length<2||q.options.length>6||!Number.isInteger(q.correct)||q.correct<0||q.correct>=q.options.length)throw new Error('Укажите 2–6 вариантов ответа и один правильный.');return {text:text(q.text,1000,true),options:q.options.map(x=>text(x,500,true)),correct:q.correct,explanation:text(q.explanation,2000)};});return data;
+    data.questions=raw.questions.map(q=>{if(!q||!Array.isArray(q.options)||q.options.length<2||q.options.length>6||!Number.isInteger(q.correct)||q.correct<0||q.correct>=q.options.length)throw new Error('Укажите 2–6 вариантов ответа и один правильный.');return {text:text(q.text,1000,!draft),options:q.options.map(x=>text(x,500,!draft)),correct:q.correct,explanation:text(q.explanation,2000)};});return data;
   }
   if(entry.type==='glossary'){
     if(!Array.isArray(raw.terms)||raw.terms.length<1||raw.terms.length>100)throw new Error('Добавьте от 1 до 100 терминов.');
-    return {terms:raw.terms.map(pair=>{if(!Array.isArray(pair)||pair.length!==2)throw new Error('Проверьте термин и определение');return [text(pair[0],160,true),text(pair[1],2000,true)];})};
+    return {terms:raw.terms.map(pair=>{if(!Array.isArray(pair)||pair.length!==2)throw new Error('Проверьте термин и определение');return [text(pair[0],160,!draft),text(pair[1],2000,!draft)];})};
   }
-  if(entry.type==='page')for(const f of pages[key.split(':')[1]].fields)data[f.key]=text(raw[f.key],2000,f.key==='title');
-  else data.title=text(raw.title,200,true);
+  if(entry.type==='page')for(const f of pages[key.split(':')[1]].fields)data[f.key]=text(raw[f.key],2000,f.key==='title'&&!draft);
+  else data.title=text(raw.title,200,!draft);
   data.body=text(raw.body,50000);
+  if(entry.type==='guide'){
+    data.body=text(raw.body,3500,!draft);
+    if(!['original','none','photo','document'].includes(raw.attachment))throw new Error('Выберите вложение.');
+    data.attachment=raw.attachment;data.attachmentUrl=text(raw.attachmentUrl,2048);
+    if(['photo','document'].includes(data.attachment)&&!(draft&&!data.attachmentUrl)&&!externalURL(data.attachmentUrl))throw new Error('Добавьте HTTPS-ссылку на вложение.');
+    if((data.attachment==='document'||key==='guide:banks'&&data.attachment==='original')&&data.body.length+data.title.length>900)throw new Error('Текст подписи к PDF — до 900 символов вместе с заголовком.');
+    data.media=[];return data;
+  }
   if(entry.type==='lesson')data.takeaway=text(raw.takeaway,2000);
   if(entry.type==='module'){data.description=text(raw.description,2000);data.tag=text(raw.tag,80);if(!Number.isInteger(raw.minutes)||raw.minutes<1||raw.minutes>600)throw new Error('Продолжительность — от 1 до 600 минут.');data.minutes=raw.minutes;}
   if(!Array.isArray(raw.media)||raw.media.length>8)throw new Error('Можно добавить до 8 фото и видео.');

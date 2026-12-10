@@ -28,12 +28,12 @@ export function vpnInstructions(configURL){
 Обновите Happ, перезапустите приложение и попробуйте другую локацию.`;
 }
 
-export async function sendVpnGuide(env,chatId,telegram,ephemeral=null){
+export async function sendVpnGuide(env,chatId,telegram,ephemeral=null,overrideText=null){
   if(!env.VPN_CONFIG_URL){
     await telegram(env,'sendMessage',{chat_id:chatId,text:'<b>VPN пока недоступен</b>\n\nСсылка для подключения ещё не добавлена. Обратитесь в поддержку.',parse_mode:'HTML',...(!ephemeral?{reply_markup:{inline_keyboard:[[{text:'← К инструкциям',callback_data:'menu:instructions'}]]}}:{}),...ephemeral});
     return;
   }
-  const text=vpnInstructions(env.VPN_CONFIG_URL);
+  const text=overrideText||vpnInstructions(env.VPN_CONFIG_URL);
   const form=new FormData();
   form.set('chat_id',String(chatId));
   if(ephemeral){

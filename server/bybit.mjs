@@ -1,6 +1,6 @@
 import { bybitImage } from './bybit-image.mjs';
 
-const caption=`<b>Bybit — краткая инструкция</b>
+export const caption=`<b>Bybit — краткая инструкция</b>
 
 <b>1. Установите приложение</b>
 <a href="https://play.google.com/store/apps/details?id=com.bybit.app">Скачать Bybit для Android</a>
