@@ -72,7 +72,7 @@ async function eventById(env,id){
 export async function notificationStatus(env,id){
   const event=await eventById(env,id);
   const saved=await env.DB.prepare('SELECT minutes FROM event_notifications WHERE event_id=?').bind(id).first();
-  const rows=await env.DB.prepare('SELECT kind,minutes,starts_at AS startsAt,due_at AS dueAt,status,message_id AS messageId,error FROM event_deliveries WHERE event_id=? ORDER BY due_at DESC LIMIT 50').bind(id).all();
+  const rows=await env.DB.prepare("SELECT kind,minutes,starts_at AS startsAt,due_at AS dueAt,status,message_id AS messageId,error,COALESCE((SELECT json_extract(value,'$.status') FROM settings WHERE key='events:cleanup:'||event_deliveries.id),'') AS cleanupStatus FROM event_deliveries WHERE event_id=? ORDER BY due_at DESC LIMIT 50").bind(id).all();
   return {target:await notificationTarget(env),publishAt:event.publishAt,published:!!event.published,minutes:saved?JSON.parse(saved.minutes):[],texts:await reminderTexts(env,id),deliveries:rows.results};
 }
 async function reminderTexts(env,id){
@@ -131,7 +131,38 @@ async function deliver(env,id,telegram,now=Date.now()){
     if(scheduledPublication)await env.DB.prepare("UPDATE event_deliveries SET status='cancelled' WHERE event_id=? AND kind='reminder' AND status='pending'").bind(event.id).run();
     return;
   }
-  await env.DB.prepare("UPDATE event_deliveries SET status='sent',message_id=?,error='' WHERE id=?").bind(result.message_id,id).run();
+  const sent=env.DB.prepare("UPDATE event_deliveries SET status='sent',message_id=?,error='' WHERE id=?").bind(result.message_id,id);
+  if(job.kind==='reminder'){
+    // Persist delivery and cleanup together. Only confirmed bot reminders in
+    // this event/chat are eligible; the greatest Telegram message ID stays.
+    await env.DB.batch([sent,env.DB.prepare("INSERT INTO settings (key,value) SELECT 'events:cleanup:'||old.id,? FROM event_deliveries old WHERE old.event_id=? AND old.chat_id=? AND old.kind='reminder' AND old.status='sent' AND old.message_id>0 AND EXISTS (SELECT 1 FROM event_deliveries newer WHERE newer.event_id=old.event_id AND newer.chat_id=old.chat_id AND newer.kind='reminder' AND newer.status='sent' AND newer.message_id>old.message_id) ON CONFLICT(key) DO NOTHING").bind(JSON.stringify({status:'pending',attempts:0,retryAt:now}),job.event_id,job.chat_id)]);
+  }else await sent.run();
+}
+
+async function removeReplacedReminders(env,telegram,now){
+  const rows=await env.DB.prepare("SELECT d.id,d.chat_id,d.message_id,d.claimed_at FROM settings cleanup JOIN event_deliveries d ON cleanup.key='events:cleanup:'||d.id WHERE json_extract(cleanup.value,'$.status')='pending' AND json_extract(cleanup.value,'$.retryAt')<=? AND d.kind='reminder' AND d.status='sent' AND d.message_id>0 AND EXISTS (SELECT 1 FROM event_deliveries newer WHERE newer.event_id=d.event_id AND newer.chat_id=d.chat_id AND newer.kind='reminder' AND newer.status='sent' AND newer.message_id>d.message_id) ORDER BY d.claimed_at,d.id LIMIT 10").bind(now).all();
+  for(const row of rows.results){
+    const key='events:cleanup:'+row.id;
+    // The lease prevents overlapping cron runs from deleting the same message
+    // concurrently. Retrying deleteMessages is safe when it is already absent.
+    const claim=await env.DB.prepare("UPDATE settings SET value=json_set(value,'$.retryAt',?,'$.attempts',json_extract(value,'$.attempts')+1) WHERE key=? AND json_extract(value,'$.status')='pending' AND json_extract(value,'$.retryAt')<=? RETURNING value").bind(now+120000,key,now).first();
+    if(!claim)continue;
+    const state=JSON.parse(claim.value);
+    if(!Number.isFinite(row.claimed_at)||now-row.claimed_at>=48*3600000){
+      state.status='expired';
+    }else{
+      try{
+        const deleted=await telegram(env,'deleteMessages',{chat_id:row.chat_id,message_ids:[row.message_id]});
+        if(deleted!==true)throw new Error('Deletion not confirmed');
+        state.status='deleted';
+      }catch(error){
+        const permanent=[400,401,403].includes(error.telegramErrorCode);
+        state.status=permanent||state.attempts>=6?'failed':'pending';
+        state.retryAt=now+Math.min(30,2**(state.attempts-1))*60000;
+      }
+    }
+    await env.DB.prepare('UPDATE settings SET value=? WHERE key=? AND value=?').bind(JSON.stringify(state),key,claim.value).run();
+  }
 }
 export async function configureNotifications(env,id,raw,telegram,now=Date.now()){
   if(!raw||!['announce','schedule','publish_later','cancel_publication','cancel','texts'].includes(raw.action))throw fail('Неизвестное действие.');
@@ -200,4 +231,5 @@ export async function runEventReminders(env,telegram,now=Date.now()){
   await env.DB.prepare("UPDATE event_deliveries SET status='unknown',error='Доставка не подтверждена. Проверьте группу.' WHERE status='sending' AND claimed_at<?").bind(now-120000).run();
   const jobs=await env.DB.prepare("SELECT id FROM event_deliveries WHERE status='pending' AND due_at<=? ORDER BY due_at,CASE WHEN kind='announcement' THEN 0 ELSE 1 END,id LIMIT 10").bind(now).all();
   for(const job of jobs.results)await deliver(env,job.id,telegram,now);
+  await removeReplacedReminders(env,telegram,now);
 }
