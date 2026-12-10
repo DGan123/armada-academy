@@ -1,10 +1,10 @@
 export const privateCommands=[
-  {command:'start',description:'Добро пожаловать в академию'},
-  {command:'learn',description:'Открыть обучение'},
-  {command:'vpn',description:'Подключение к VPN через Happ'},
-  {command:'help',description:'Помощь'},
+  {command:'start',description:'Главное меню'},
+  {command:'learn',description:'Академия и разделы проекта'},
+  {command:'vpn',description:'Инструкция по VPN'},
+  {command:'help',description:'Разделы бота и поддержка'},
   {command:'id',description:'Мой Telegram ID'},
-  {command:'admin',description:'Панель администратора'}
+  {command:'admin',description:'Статистика для администратора'}
 ];
 
 export async function configureBotCommands(call){

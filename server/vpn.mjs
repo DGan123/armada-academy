@@ -6,31 +6,31 @@ const escapeHTML=value=>value.replaceAll('&','&amp;').replaceAll('<','&lt;').rep
 export function vpnInstructions(configURL){
   const url=new URL(configURL);
   if(url.protocol!=='https:'||url.username||url.password)throw new Error('Invalid VPN configuration URL');
-  return `🌐 <b>Подключение к VPN через Happ</b>
+  return `<b>VPN · Подключение через Happ</b>
 
-1. <b>Скачайте и установите клиент Happ:</b>
-<a href="${VPN_DOWNLOAD_URL}">GitHub Happ Proxy</a> 👈
+<b>1. Установите Happ</b>
+Выберите версию для своего устройства:
+<a href="${VPN_DOWNLOAD_URL}">Скачать Happ</a>
 
-2. Запустите приложение Happ.
-
-3. Скопируйте <b>ссылку конфигурации</b> 👇
+<b>2. Скопируйте ссылку конфигурации</b>
 <pre>${escapeHTML(url.href)}</pre>
-4. В приложении нажмите на <b>➕</b> в правом верхнем углу
-<b>«Вставить из буфера обмена»</b> для автоматической загрузки параметров подключения.
 
-5. При появлении запроса <b>разрешите вставку</b> данных из буфера обмена.
+<b>3. Добавьте конфигурацию</b>
+Откройте Happ. Нажмите <b>«+»</b> в правом верхнем углу и выберите <b>«Вставить из буфера обмена»</b>.
+Если приложение запросит разрешение на вставку, подтвердите его.
 
-6. После загрузки конфигурации выберите <b>необходимую локацию (сервер)</b>.
+<b>4. Подключитесь к серверу</b>
+Выберите локацию, нажмите <b>«Подключиться»</b> и дождитесь соединения.
 
-7. Нажмите <b>«Подключиться»</b> и дождитесь установки соединения.
-<blockquote>✅ После успешного подключения статус VPN изменится на <b>«Подключено»</b>, и весь интернет-трафик будет проходить через защищённое соединение.</blockquote>
+<blockquote>Статус <b>«Подключено»</b> означает, что VPN работает.</blockquote>
 
-❗ ВАЖНО: Если перестал работать, обновите приложение, перезапустите его и смените страну.`;
+<b>Если соединение не работает</b>
+Обновите Happ, перезапустите приложение и попробуйте другую локацию.`;
 }
 
 export async function sendVpnGuide(env,chatId,telegram,ephemeral=null){
   if(!env.VPN_CONFIG_URL){
-    await telegram(env,'sendMessage',{chat_id:chatId,text:'Инструкция VPN скоро появится. Обратитесь к администратору сообщества.',...ephemeral});
+    await telegram(env,'sendMessage',{chat_id:chatId,text:'<b>VPN пока недоступен</b>\n\nСсылка для подключения ещё не добавлена. Обратитесь в поддержку.',parse_mode:'HTML',...(!ephemeral?{reply_markup:{inline_keyboard:[[{text:'← К инструкциям',callback_data:'menu:instructions'}]]}}:{}),...ephemeral});
     return;
   }
   const text=vpnInstructions(env.VPN_CONFIG_URL);
@@ -53,5 +53,5 @@ export async function sendVpnGuide(env,chatId,telegram,ephemeral=null){
     form.set(`photo${i}`,new Blob([bytes],{type:'image/png'}),`happ-${i+1}.png`);
   });
   await telegram(env,ephemeral?'sendRichMessage':'sendMediaGroup',form);
-  if(!ephemeral)await telegram(env,'sendMessage',{chat_id:chatId,text,parse_mode:'HTML',link_preview_options:{is_disabled:true}});
+  if(!ephemeral)await telegram(env,'sendMessage',{chat_id:chatId,text,parse_mode:'HTML',link_preview_options:{is_disabled:true},reply_markup:{inline_keyboard:[[{text:'← К инструкциям',callback_data:'menu:instructions'}]]}});
 }

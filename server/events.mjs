@@ -1,4 +1,4 @@
-import { validateEvent, validateReminderTexts, notificationMessageText, externalURL } from '../public/community-data.js';
+import { validateEvent, validateReminderTexts, notificationMessageParts, externalURL } from '../public/community-data.js';
 import { escapeHTML } from '../public/lib.js';
 const columns="id,title,description,format,starts_at AS startsAt,location,join_url AS joinUrl,published,updated_at AS updatedAt,COALESCE((SELECT value FROM settings WHERE key='events:photo:'||events.id),'') AS photoUrl";
 export async function listEvents(env,url,admin=false){
@@ -69,13 +69,18 @@ async function reminderTexts(env,id){
   return validateReminderTexts(JSON.parse(await getSetting(env,'events:texts:'+id)||'{}'));
 }
 export function eventMessage(event,kind,minutes,texts={}){
-  const text=notificationMessageText(event,kind,minutes,texts);
+  const parts=notificationMessageParts(event,kind,minutes,texts),text=parts.join('\n\n');
+  // Telegram entity offsets use UTF-16, just like JS string lengths. Keep
+  // authored titles and descriptions literal, even if they contain HTML.
+  let offset=0;
+  const entities=parts.slice(0,3).map((part,i)=>{const entity={type:i===2?'blockquote':'bold',offset,length:part.length};offset+=part.length+2;return entity});
   const reply_markup={inline_keyboard:[[{text:minutes===0&&kind==='reminder'?'Подключиться к эфиру':'Подключиться / зарегистрироваться',url:event.joinUrl}]]};
   const photo=externalURL(event.photoUrl);
-  if(!photo)return {text,link_preview_options:{is_disabled:true},reply_markup};
-  if(text.length<=1024)return {photo,caption:text,reply_markup};
+  if(!photo)return {text,entities,link_preview_options:{is_disabled:true},reply_markup};
+  if(text.length<=1024)return {photo,caption:text,caption_entities:entities,reply_markup};
   // Rich messages keep the full authored text and one photo in a single message.
-  return {rich_message:{html:'<img src="tg://photo?id=event_photo"/><p>'+escapeHTML(text).replaceAll('\n','<br>')+'</p>',media:[{id:'event_photo',media:{type:'photo',media:photo}}]},reply_markup};
+  const html=parts.map((part,i)=>{const safe=escapeHTML(part).replaceAll('\n','<br>');return i===2?'<blockquote>'+safe+'</blockquote>':'<p>'+(i<2?'<b>'+safe+'</b>':safe)+'</p>'}).join('');
+  return {rich_message:{html:'<img src="tg://photo?id=event_photo"/>'+html,media:[{id:'event_photo',media:{type:'photo',media:photo}}]},reply_markup};
 }
 async function deliver(env,id,telegram,now=Date.now()){
   // An atomic claim prevents duplicate sends from overlapping cron/API requests.

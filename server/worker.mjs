@@ -7,36 +7,36 @@ import { publishedContent, editContent, uploadMedia, readMedia, boundedBody } fr
 import { sendVpnGuide } from './vpn.mjs';
 import { sendCommunicationGuide } from './communication.mjs';
 import { sendBybitGuide } from './bybit.mjs';
-const SUPPORT_LABEL='💬 Поддержка';
+const SUPPORT_LABEL='Поддержка';
 const SUPPORT_URL='https://t.me/ArmadaCommunitySUPPORT?text='+encodeURIComponent('Здравствуйте! У меня вопрос по Armada Community. Помогите, пожалуйста.');
-const INSTRUCTIONS_LABEL='📖 Инструкция';
-const MAIN_MENU_LABEL='🏠 Главное меню';
+const INSTRUCTIONS_LABEL='Инструкция';
+const MAIN_MENU_LABEL='Главное меню';
 const instructionSections=[
-  {label:'🌐 VPN',callback:'vpn:guide'},
+  {label:'VPN',callback:'vpn:guide'},
   {label:'Биржи и кошельки',callback:'guide:exchanges'},
-  {label:'Покупка крипты',callback:'guide:crypto'},
-  {label:'Банки: что важно знать!',callback:'guide:banks'},
+  {label:'Покупка криптовалюты',callback:'guide:crypto'},
+  {label:'Банки: что важно знать',callback:'guide:banks'},
   {label:'Как общаться без VPN',callback:'guide:communication'},
   {label:'Навигация по проекту',callback:'guide:navigation'}
 ];
-const mainKeyboard={keyboard:[[{text:'🎓 Академия'},{text:'👤 Личный кабинет'}],[{text:INSTRUCTIONS_LABEL}],[{text:MAIN_MENU_LABEL},{text:SUPPORT_LABEL}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false};
+const mainKeyboard={keyboard:[[{text:'Академия'},{text:'Личный кабинет'}],[{text:INSTRUCTIONS_LABEL}],[{text:MAIN_MENU_LABEL},{text:SUPPORT_LABEL}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false};
 async function sendMainMenu(env,chatId,admin=false){
   const url=new URL(env.APP_URL);if(url.protocol!=='https:')throw new Error('Invalid app URL');
   if(admin)url.hash='/admin';
-  await telegram(env,'sendMessage',{chat_id:chatId,text:'Добро пожаловать в Armada Academy!\n\n8 модулей, 24 коротких урока, тесты и библиотека по материалам Armada HUB. Учитесь в своём темпе.\n\nВыберите раздел. VPN и другие полезные материалы находятся в разделе «Инструкция».',reply_markup:{inline_keyboard:[
-    [{text:'🎓 Академия',web_app:{url:url.href}}],
-    [{text:'👤 Личный кабинет',url:'https://app.armadacommunity.com/ru/login'}],
+  await telegram(env,'sendMessage',{chat_id:chatId,text:'<b>Armada Community</b>\n\nОбучение, полезные инструкции и сервисы проекта — в одном месте.\n\n<b>Академия</b> — уроки, тесты и библиотека.\n<b>Личный кабинет</b> — ваш аккаунт Armada.\n<b>Инструкция</b> — помощь с настройкой и использованием сервисов.\n<b>Поддержка</b> — вопросы команде проекта.\n\nВыберите раздел ниже.',parse_mode:'HTML',reply_markup:{inline_keyboard:[
+    [{text:'Академия',web_app:{url:url.href}}],
+    [{text:'Личный кабинет',url:'https://app.armadacommunity.com/ru/login'}],
     [{text:INSTRUCTIONS_LABEL,callback_data:'menu:instructions'}],
     [{text:MAIN_MENU_LABEL,callback_data:'menu:main'}],
     [{text:SUPPORT_LABEL,url:SUPPORT_URL}]
   ]}});
-  await telegram(env,'sendMessage',{chat_id:chatId,text:'Меню всегда доступно на клавиатуре. Нажмите «🏠 Главное меню», чтобы вернуться к разделам.',reply_markup:mainKeyboard});
+  await telegram(env,'sendMessage',{chat_id:chatId,text:'Разделы доступны и на клавиатуре.\nЧтобы вернуться сюда, нажмите «Главное меню».',reply_markup:mainKeyboard});
 }
 async function sendInstructionsMenu(env,chatId){
-  await telegram(env,'sendMessage',{chat_id:chatId,text:'📖 Инструкция\n\nВыберите раздел:',reply_markup:{inline_keyboard:[...instructionSections.map(section=>[{text:section.label,callback_data:section.callback}]),[{text:'← Главное меню',callback_data:'menu:main'}]]}});
+  await telegram(env,'sendMessage',{chat_id:chatId,text:'<b>Инструкция</b>\n\nПошаговая помощь по сервисам проекта.\nВыберите нужную тему.',parse_mode:'HTML',reply_markup:{inline_keyboard:[...instructionSections.map(section=>[{text:section.label,callback_data:section.callback}]),[{text:'← Главное меню',callback_data:'menu:main'}]]}});
 }
 async function sendInstructionPlaceholder(env,chatId,section){
-  await telegram(env,'sendMessage',{chat_id:chatId,text:section.label+'\n\nИнструкция скоро появится.',reply_markup:{inline_keyboard:[[{text:'← К инструкциям',callback_data:'menu:instructions'}]]}});
+  await telegram(env,'sendMessage',{chat_id:chatId,text:'<b>'+section.label+'</b>\n\nМатериал готовится. Пока можно посмотреть другие инструкции.',parse_mode:'HTML',reply_markup:{inline_keyboard:[[{text:'← К инструкциям',callback_data:'menu:instructions'}]]}});
 }
 const securityHeaders={'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'",'Strict-Transport-Security':'max-age=31536000'};
 const json=(body,status=200,headers={})=>new Response(JSON.stringify(body),{status,headers:{...securityHeaders,'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...headers}});
@@ -115,7 +115,7 @@ async function groupBotUpdate(update,env){
     if(!Number.isSafeInteger(msg.ephemeral_message_id)&&Number.isSafeInteger(msg.message_id)&&msg.message_id>0){
       try{await telegram(env,'deleteMessage',{chat_id:msg.chat.id,message_id:msg.message_id})}catch{}
     }
-    try{await bindNotificationGroup(env,msg,telegram);await reply('Группа подключена к мероприятиям Armada Community. Анонсы и напоминания будут общими для группы.')}
+    try{await bindNotificationGroup(env,msg,telegram);await reply('<b>Группа подключена</b>\n\nЗдесь будут появляться анонсы и напоминания о мероприятиях Armada Community.\n\nНастроить отправку можно в разделе управления академией.',{parse_mode:'HTML'})}
     catch(error){if(!error.status)throw error;await reply(error.message)}
   }catch(error){
     // Expired/unsupported ephemeral delivery must never fall back to a public
@@ -144,32 +144,33 @@ async function botUpdate(update,env){
   const msg=update.message;
   if(!msg||msg.chat?.type!=='private'||!Number.isSafeInteger(msg.from?.id)||msg.from.id<=0||msg.chat.id!==msg.from.id||typeof msg.text!=='string')return;
   const input=msg.text.trim().replace(/^[🎓👤🌐💬💳🏠📖]\uFE0F?\s*/u,'').trim().toLowerCase();
-  const [cmd,...args]=msg.text.trim().split(/\s+/);const command=['меню','главное меню'].includes(input)?'/start':cmd.split('@')[0].toLowerCase();const reply=(text,extra={})=>telegram(env,'sendMessage',{chat_id:msg.chat.id,text,...extra});
+  const [cmd,...args]=msg.text.trim().split(/\s+/);const command=['меню','главное меню'].includes(input)?'/start':cmd.split('@')[0].toLowerCase();const reply=(text,extra={})=>telegram(env,'sendMessage',{chat_id:msg.chat.id,text,parse_mode:'HTML',...extra});
   if(['инструкция','инструкции'].includes(input)||command==='/instructions'){await sendInstructionsMenu(env,msg.chat.id);return;}
-  const section=instructionSections.slice(1).find(item=>item.label.toLowerCase()===input)||(['buy crypto','купить крипту'].includes(input)?instructionSections.find(item=>item.callback==='guide:crypto'):null);
+  const legacySection={'buy crypto':'guide:crypto','купить крипту':'guide:crypto','покупка крипты':'guide:crypto','банки: что важно знать!':'guide:banks'};
+  const section=instructionSections.slice(1).find(item=>item.label.toLowerCase()===input||item.callback===legacySection[input]);
   if(section){
     if(section.callback==='guide:communication')await sendCommunicationGuide(env,msg.chat.id,telegram);
     else if(section.callback==='guide:exchanges')await sendBybitGuide(env,msg.chat.id,telegram);
     else await sendInstructionPlaceholder(env,msg.chat.id,section);
     return;
   }
-  if(['нужна помощь','есть вопросы или нужна помощь?','поддержка'].includes(input)){await reply('Есть вопросы или нужна помощь?\n\nОткройте чат поддержки. Сообщение будет заполнено — при необходимости дополните его и нажмите «Отправить».',{reply_markup:{inline_keyboard:[[{text:SUPPORT_LABEL,url:SUPPORT_URL}]]}});return;}
+  if(['нужна помощь','есть вопросы или нужна помощь?','поддержка'].includes(input)){await reply('<b>Поддержка</b>\n\nПоможем с вопросами по проекту и работе сервисов.\n\nОткройте чат, опишите вопрос и отправьте сообщение. Если возникла ошибка, приложите скриншот.',{reply_markup:{inline_keyboard:[[{text:SUPPORT_LABEL,url:SUPPORT_URL}]]}});return;}
   if(['открыть академию','академия'].includes(input)){
     const url=new URL(env.APP_URL);if(url.protocol!=='https:')throw new Error('Invalid app URL');
     // Inline launch preserves signed Telegram identity for progress and admin access.
-    await reply('Нажмите кнопку, чтобы открыть академию:',{reply_markup:{inline_keyboard:[[{text:'🎓 Академия',web_app:{url:url.href}}]]}});return;
+    await reply('<b>Академия</b>\n\n24 коротких урока в 8 модулях, тесты и библиотека.\nУчитесь в удобном темпе и следите за своим прогрессом.\n\nНажмите кнопку, чтобы начать.',{reply_markup:{inline_keyboard:[[{text:'Академия',web_app:{url:url.href}}]]}});return;
   }
-  if(['личный кабинет armada','личный кабинет'].includes(input)){await reply('Перейдите в личный кабинет Armada:',{reply_markup:{inline_keyboard:[[{text:'👤 Личный кабинет',url:'https://app.armadacommunity.com/ru/login'}]]}});return;}
-  if(command==='/id'){await reply(`Ваш Telegram ID: ${msg.from.id}`);return;}
+  if(['личный кабинет armada','личный кабинет'].includes(input)){await reply('<b>Личный кабинет</b>\n\nВойдите в свой аккаунт на сайте Armada Community.',{reply_markup:{inline_keyboard:[[{text:'Личный кабинет',url:'https://app.armadacommunity.com/ru/login'}]]}});return;}
+  if(command==='/id'){await reply(`<b>Ваш Telegram ID</b>\n\n<code>${msg.from.id}</code>`);return;}
   if(command==='/vpn'||input==='vpn'){await sendVpnGuide(env,msg.chat.id,telegram);return;}
   if(command==='/claimadmin'){
-    await reply(await claimAdmin(env,msg.from)?'Администратор привязан по числовому Telegram ID. Откройте академию → Мой прогресс → Управление. Команды: /admin, /setchannel https://t.me/…, /setchat https://t.me/…':'Нет доступа: аккаунт не назначен администратором или доступ уже привязан к другому Telegram ID.');return;
+    await reply(await claimAdmin(env,msg.from)?'<b>Доступ администратора подключён</b>\n\nОткройте: Академия → Мой прогресс → Управление.\n\n<b>Команды</b>\n/admin — статистика\n/setchannel — ссылка на канал\n/setchat — ссылка на чат':'<b>Нет доступа</b>\n\nАккаунт не назначен администратором или доступ уже закреплён за другим аккаунтом.\n\nОбратитесь к администратору проекта.');return;
   }
   if(['/admin','/setchannel','/setchat'].includes(command)){
-    if(!await isAdmin(env,msg.from)){await reply('Нет доступа. Администратор может привязать аккаунт командой /claimadmin.');return;}
-    if(command==='/admin'){const s=await stats(env);await reply(`Armada Academy\nУчастников обучения: ${s.users}\nПрочитано уроков: ${s.lessons}\nПройдено тестов: ${s.quizzes}\n\n/setchannel https://t.me/… — канал\n/setchat https://t.me/… — чат`);return;}
-    const url=telegramURL(args[0]);if(!url){await reply('Укажите ссылку вида https://t.me/имя или https://t.me/+приглашение');return;}
-    await env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(command==='/setchannel'?'channel_url':'chat_url',url).run();await reply('Ссылка сохранена. Она появится в разделе «Сообщество».');return;
+    if(!await isAdmin(env,msg.from)){await reply('<b>Нет доступа</b>\n\nЭтот раздел доступен администраторам проекта.');return;}
+    if(command==='/admin'){const s=await stats(env);await reply(`<b>Академия · Статистика</b>\n\nУчастников: <b>${s.users}</b>\nПрочитано уроков: <b>${s.lessons}</b>\nПройдено тестов: <b>${s.quizzes}</b>\n\n<b>Ссылки сообщества</b>\n/setchannel https://t.me/… — канал\n/setchat https://t.me/… — чат\n\nУроки и мероприятия: Академия → Мой прогресс → Управление.`);return;}
+    const url=telegramURL(args[0]);if(!url){await reply('<b>Проверьте ссылку</b>\n\nПосле команды укажите ссылку на канал или чат:\n<code>https://t.me/имя</code>\nили <code>https://t.me/+приглашение</code>');return;}
+    await env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(command==='/setchannel'?'channel_url':'chat_url',url).run();await reply('<b>Ссылка сохранена</b>\n\nОна доступна в академии, в разделе «Сообщество».');return;
   }
   if(['/start','/learn','/help'].includes(command)){
     await sendMainMenu(env,msg.chat.id,command==='/start'&&args[0]==='admin');

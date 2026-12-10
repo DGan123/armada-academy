@@ -1,16 +1,17 @@
 import { teamsImage } from './teams-image.mjs';
 
-const caption=`💚 <b>Регистрация и установка Teams</b>
+const caption=`<b>Как общаться без VPN · Microsoft Teams</b>
 
-❗️ <b>Важно:</b> <i>все действия выполняйте с отключённым VPN. Если VPN включён — сначала отключите его.</i>
+<blockquote>Перед началом отключите VPN. Регистрацию, установку и вход выполняйте без него.</blockquote>
 
-1. <b>Создайте аккаунт Microsoft:</b>
-https://www.microsoft.com/ru-ru
+<b>1. Создайте аккаунт Microsoft</b>
+<a href="https://www.microsoft.com/ru-ru">Перейти на сайт Microsoft</a>
 
-2. <b>Скачайте Microsoft Teams:</b>
-https://play.google.com/store/apps/details?id=com.microsoft.teams
+<b>2. Установите Teams</b>
+<a href="https://play.google.com/store/apps/details?id=com.microsoft.teams">Скачать Teams для Android</a>
 
-3. <b>Войдите в Teams под созданным аккаунтом.</b>`;
+<b>3. Войдите в приложение</b>
+Используйте созданный аккаунт Microsoft.`;
 
 export async function sendCommunicationGuide(env,chatId,telegram){
   const raw=atob(teamsImage),bytes=new Uint8Array(raw.length);
