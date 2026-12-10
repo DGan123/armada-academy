@@ -597,7 +597,7 @@ test('event announcements require explicit action, verified admin and connected 
   }finally{globalThis.fetch=fetchBefore;env.DB.close()}
 });
 test('reminders accept custom intervals, send once when due and announce live at start',async()=>{
-  const {env,event,clock}=await notificationFixture();const sent=[];const telegram=async(_,method,body)=>{sent.push(body);return {message_id:sent.length}};
+  const {env,event,clock}=await notificationFixture();const sent=[];const telegram=async(_,method,body)=>{if(method==='deleteMessages')return true;sent.push(body);return {message_id:sent.length}};
   try{
     await configureNotifications(env,event.id,{action:'schedule',minutes:[60,30,15,0,7,7]},telegram,clock);
     assert.equal(sent.length,0);
@@ -670,7 +670,7 @@ test('event messages preserve literal text and remain below Telegram size limit'
 
 test('reminders use independently editable text per interval including custom and live',async()=>{
   const {env,event,clock}=await notificationFixture(),sent=[];
-  const telegram=async(_,method,body)=>{sent.push(body);return {message_id:sent.length}};
+  const telegram=async(_,method,body)=>{if(method==='deleteMessages')return true;sent.push(body);return {message_id:sent.length}};
   const texts={'60':'Через час начинаем!','30':'Через полчаса — подготовьте вопросы.','15':'До встречи 15 минут.','0':'Мы уже онлайн, присоединяйтесь!','7':'За семь минут — отдельный текст.'};
   try{
     await configureNotifications(env,event.id,{action:'schedule',minutes:[60,30,15,7,0],texts},telegram,clock);
