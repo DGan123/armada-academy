@@ -7,7 +7,7 @@ export function disposeEditor(){currentEditor?.dispose();currentEditor=null;}
 const field=(name,label,value,{rows=0,type='text',max=2000}={})=>`<label>${esc(label)}${rows?`<textarea name="${name}" rows="${rows}" maxlength="${max}">${esc(value)}</textarea>`:`<input name="${name}" type="${type}" maxlength="${max}" value="${esc(value)}">`}</label>`;
 const button=(action,label)=>`<button class="btn secondary" type="button" data-action="${action}">${label}</button>`;
 
-async function photoBlob(file){
+export async function photoBlob(file){
   if(!['image/jpeg','image/png','image/webp'].includes(file.type))throw new Error('Выберите фото JPEG, PNG или WebP.');
   if(file.size>20*1024*1024)throw new Error('Исходное фото должно быть меньше 20 МБ.');
   const image=await createImageBitmap(file);
