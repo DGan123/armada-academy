@@ -15,9 +15,11 @@ export function validateEvent(raw){
   if(typeof raw.published!=='boolean')throw new Error('Укажите статус публикации.');
   if(typeof raw.joinUrl!=='string'||(raw.joinUrl.trim()&&!externalURL(raw.joinUrl.trim())))throw new Error('Ссылка должна начинаться с https:// и не содержать логин или пароль.');
   const joinUrl=raw.joinUrl.trim()?externalURL(raw.joinUrl.trim()):'';
+  if(raw.photoUrl!==undefined&&(typeof raw.photoUrl!=='string'||(raw.photoUrl.trim()&&!externalURL(raw.photoUrl.trim()))))throw new Error('Для фотографии нужна ссылка https:// без логина и пароля.');
+  const photoUrl=raw.photoUrl?.trim()?externalURL(raw.photoUrl.trim()):'';
   if(raw.format==='online'&&!joinUrl)throw new Error('Для онлайн-мероприятия добавьте ссылку подключения.');
   if(raw.format==='offline'&&!location)throw new Error('Для офлайн-мероприятия укажите город и адрес.');
-  return {title,description,format:raw.format,startsAt:raw.startsAt,location,joinUrl,published:raw.published};
+  return {title,description,format:raw.format,startsAt:raw.startsAt,location,joinUrl,photoUrl,published:raw.published};
 }
 
 export const eventTime=value=>new Intl.DateTimeFormat('ru-RU',{dateStyle:'long',timeStyle:'short',timeZone:'Europe/Moscow'}).format(new Date(value))+' МСК';
@@ -40,7 +42,8 @@ export function notificationMessageText(event,kind,minutes,texts={}){
   const heading=kind==='announcement'?'📣 Онлайн-мероприятие Armada Community':minutes===0?'🔴 Мы в эфире!':`⏰ До мероприятия ${minutes} мин.`;
   const custom=kind==='reminder'?texts[String(minutes)]:'';
   const body=custom||event.description||'';
-  const description=body.slice(0,2800).replace(/[\uD800-\uDBFF]$/,'');
+  const limit=externalURL(event.photoUrl)?4000:2800;
+  const description=body.slice(0,limit).replace(/[\uD800-\uDBFF]$/,'');
   const date=Number.isFinite(Date.parse(event.startsAt))?eventTime(event.startsAt):'Дата и время мероприятия';
-  return `${heading}\n\n${event.title||'Название мероприятия'}\n📅 ${date}${description?'\n\n'+description+(body.length>2800?'…':''):''}`;
+  return `${heading}\n\n${event.title||'Название мероприятия'}\n📅 ${date}${description?'\n\n'+description+(body.length>limit?'…':''):''}`;
 }

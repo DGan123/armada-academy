@@ -1,5 +1,6 @@
-import { validateEvent, validateReminderTexts, notificationMessageText } from '../public/community-data.js';
-const columns='id,title,description,format,starts_at AS startsAt,location,join_url AS joinUrl,published,updated_at AS updatedAt';
+import { validateEvent, validateReminderTexts, notificationMessageText, externalURL } from '../public/community-data.js';
+import { escapeHTML } from '../public/lib.js';
+const columns="id,title,description,format,starts_at AS startsAt,location,join_url AS joinUrl,published,updated_at AS updatedAt,COALESCE((SELECT value FROM settings WHERE key='events:photo:'||events.id),'') AS photoUrl";
 export async function listEvents(env,url,admin=false){
   const offset=Number(url.searchParams.get('offset')||0),format=url.searchParams.get('format')||'';
   if(!Number.isSafeInteger(offset)||offset<0||!['','online','offline'].includes(format))throw new Error('Некорректный фильтр или номер страницы.');
@@ -12,18 +13,21 @@ export async function listEvents(env,url,admin=false){
   return {events:rows.results.map(e=>({...e,published:!!e.published})),total:total.n,offset,limit:20};
 }
 export async function saveEvent(env,raw,id){
-  const e=validateEvent(raw);const updatedAt=Date.now();
+  const e=validateEvent(raw);const updatedAt=Date.now();const statements=[];
   if(id){
     if(!await env.DB.prepare('SELECT id FROM events WHERE id = ?').bind(id).first())return null;
-    await env.DB.batch([
+    statements.push(
       env.DB.prepare("UPDATE event_deliveries SET status='cancelled' WHERE event_id=? AND status='pending' AND (starts_at<>? OR ?=0 OR ?<>'online')").bind(id,e.startsAt,Number(e.published),e.format),
       env.DB.prepare('UPDATE events SET title=?,description=?,format=?,starts_at=?,location=?,join_url=?,published=?,updated_at=? WHERE id=?').bind(e.title,e.description,e.format,e.startsAt,e.location,e.joinUrl,Number(e.published),updatedAt,id)
-    ]);
+    );
   }else{
     id=crypto.randomUUID();
-    await env.DB.prepare('INSERT INTO events (id,title,description,format,starts_at,location,join_url,published,updated_at) VALUES (?,?,?,?,?,?,?,?,?)').bind(id,e.title,e.description,e.format,e.startsAt,e.location,e.joinUrl,Number(e.published),updatedAt).run();
+    statements.push(env.DB.prepare('INSERT INTO events (id,title,description,format,starts_at,location,join_url,published,updated_at) VALUES (?,?,?,?,?,?,?,?,?)').bind(id,e.title,e.description,e.format,e.startsAt,e.location,e.joinUrl,Number(e.published),updatedAt));
   }
-  return {id,...e,updatedAt};
+  // Old clients that omit photoUrl must not erase a saved photo.
+  if(raw.photoUrl!==undefined)statements.push(env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind('events:photo:'+id,e.photoUrl));
+  await env.DB.batch(statements);
+  return {id,...e,photoUrl:await getSetting(env,'events:photo:'+id),updatedAt};
 }
 
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
@@ -65,7 +69,13 @@ async function reminderTexts(env,id){
   return validateReminderTexts(JSON.parse(await getSetting(env,'events:texts:'+id)||'{}'));
 }
 export function eventMessage(event,kind,minutes,texts={}){
-  return {text:notificationMessageText(event,kind,minutes,texts),link_preview_options:{is_disabled:true},reply_markup:{inline_keyboard:[[{text:minutes===0&&kind==='reminder'?'Подключиться к эфиру':'Подключиться / зарегистрироваться',url:event.joinUrl}]]}};
+  const text=notificationMessageText(event,kind,minutes,texts);
+  const reply_markup={inline_keyboard:[[{text:minutes===0&&kind==='reminder'?'Подключиться к эфиру':'Подключиться / зарегистрироваться',url:event.joinUrl}]]};
+  const photo=externalURL(event.photoUrl);
+  if(!photo)return {text,link_preview_options:{is_disabled:true},reply_markup};
+  if(text.length<=1024)return {photo,caption:text,reply_markup};
+  // Rich messages keep the full authored text and one photo in a single message.
+  return {rich_message:{html:'<img src="tg://photo?id=event_photo"/><p>'+escapeHTML(text).replaceAll('\n','<br>')+'</p>',media:[{id:'event_photo',media:{type:'photo',media:photo}}]},reply_markup};
 }
 async function deliver(env,id,telegram,now=Date.now()){
   // An atomic claim prevents duplicate sends from overlapping cron/API requests.
@@ -80,12 +90,16 @@ async function deliver(env,id,telegram,now=Date.now()){
   }
   let result;
   const texts=await reminderTexts(env,job.event_id);
-  try{result=await telegram(env,'sendMessage',{chat_id:job.chat_id,...eventMessage(event,job.kind,job.minutes,texts)})}
+  try{
+    const message=eventMessage(event,job.kind,job.minutes,texts);
+    const method=message.rich_message?'sendRichMessage':message.photo?'sendPhoto':'sendMessage';
+    result=await telegram(env,method,{chat_id:job.chat_id,...message});
+  }
   catch(error){
     // Timeouts are ambiguous: Telegram may already have accepted the message.
     // Never automatically resend such a job and risk duplicate group messages.
     const definite=error.telegramRejected===true;
-    await env.DB.prepare('UPDATE event_deliveries SET status=?,error=? WHERE id=?').bind(definite?'failed':'unknown',definite?'Telegram отклонил сообщение. Проверьте права бота.':'Доставка не подтверждена. Проверьте сообщения в группе; автоматического повтора не будет.',id).run();return;
+    await env.DB.prepare('UPDATE event_deliveries SET status=?,error=? WHERE id=?').bind(definite?'failed':'unknown',definite?'Telegram отклонил сообщение. Проверьте фотографию и права бота на отправку сообщений и фото.':'Доставка не подтверждена. Проверьте сообщения в группе; автоматического повтора не будет.',id).run();return;
   }
   await env.DB.prepare("UPDATE event_deliveries SET status='sent',message_id=?,error='' WHERE id=?").bind(result.message_id,id).run();
 }
