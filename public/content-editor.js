@@ -1,7 +1,9 @@
+import { draftSession } from './draft-session.js';
 import { contentCatalog, contentEntry, defaultContent, pages, validateContent, contentHTML } from './content-model.js';
 import { escapeHTML as esc } from './lib.js';
 
 let currentEditor=null;
+export function registerEditor(editor){disposeEditor();currentEditor=editor;}
 export const confirmEditorLeave=()=>!currentEditor||currentEditor.canLeave();
 export function disposeEditor(){currentEditor?.dispose();currentEditor=null;}
 const field=(name,label,value,{rows=0,type='text',max=2000}={})=>`<label>${esc(label)}${rows?`<textarea name="${name}" rows="${rows}" maxlength="${max}">${esc(value)}</textarea>`:`<input name="${name}" type="${type}" maxlength="${max}" value="${esc(value)}">`}</label>`;
@@ -24,18 +26,20 @@ export async function photoBlob(file){
   }finally{image.close()}
 }
 
-export function mountContentEditor(panel,api,{initialKey,onPublish}={}){
+export function mountContentEditor(panel,api,{initialKey,onPublish,permissions={publish:true}}={}){
   disposeEditor();
   let key=contentEntry(initialKey)?initialKey:'page:home',record=null,data=null,dirty=false,busy=false,loadId=0;
   const controller=new AbortController();
-  const canLeave=()=>{if(busy){status('Дождитесь окончания загрузки или сохранения.');return false}return !dirty||window.confirm('Есть несохранённые изменения. Выйти без сохранения?')};
-  currentEditor={canLeave,dispose:()=>controller.abort()};
+  const canLeave=()=>{if(busy){status('Дождитесь окончания загрузки или сохранения.');return false}return session.canLeave()};
+  currentEditor={canLeave,dispose:()=>{controller.abort();session.dispose()}};
   window.addEventListener('beforeunload',event=>{if(panel.isConnected&&(dirty||busy)){event.preventDefault();event.returnValue=''}},{signal:controller.signal});
   const groups=[...new Set(contentCatalog.map(x=>x.group))];
-  panel.innerHTML=`<div class="cms-intro"><h2>Содержимое приложения</h2><p class="muted">Выберите вкладку, урок или тест. Сохраните черновик или опубликуйте изменения для всех участников.</p></div><label class="cms-select">Что редактируем<select id="cms-key">${groups.map(group=>`<optgroup label="${esc(group)}">${contentCatalog.filter(x=>x.group===group).map(x=>`<option value="${x.key}" ${x.key===key?'selected':''}>${esc(x.label)}</option>`).join('')}</optgroup>`).join('')}</select></label><div id="cms-editor"></div>`;
+  panel.innerHTML=`<div class="cms-intro"><h2>${esc(contentEntry(key).label)}</h2><p class="muted">Изменения сохраняются в черновик автоматически. Участники увидят их после публикации.</p></div><label class="cms-select">Что редактируем<select id="cms-key">${groups.map(group=>`<optgroup label="${esc(group)}">${contentCatalog.filter(x=>x.group===group).map(x=>`<option value="${x.key}" ${x.key===key?'selected':''}>${esc(x.label)}</option>`).join('')}</optgroup>`).join('')}</select></label><div id="cms-editor"></div>`;
   const select=panel.querySelector('#cms-key'),editor=panel.querySelector('#cms-editor');
   const status=message=>{const el=editor.querySelector('[role=status]');if(el)el.textContent=message};
   const active=()=>panel.isConnected&&!controller.signal.aborted;
+  const session=draftSession({capture:()=>{capture();return validateContent(key,data,{draft:true})},save:snapshot=>api('/api/admin/content',{method:'PUT',body:JSON.stringify({key,version:record.version,action:'save',data:snapshot,autosave:true})}),onSaved:saved=>{record=saved;dirty=session.dirty();},onStatus:status});
+  if(initialKey)select.closest('label').hidden=true;
   function lock(value){busy=value;select.disabled=value;editor.querySelectorAll('button,input,textarea,select').forEach(el=>el.disabled=value);if(!value){const restore=editor.querySelector('[data-action=restore]');if(restore)restore.disabled=!record?.previous}}
   function capture(){
     const form=editor.querySelector('form');if(!form)return;const values=Object.fromEntries(new FormData(form));
@@ -54,35 +58,39 @@ export function mountContentEditor(panel,api,{initialKey,onPublish}={}){
       if(type==='module')fields+=field('description','Краткое описание',data.description,{rows:3})+field('tag','Метка карточки',data.tag,{max:80})+field('minutes','Продолжительность, минут',data.minutes,{type:'number'});
       fields+=field('body',type==='page'||type==='module'?'Дополнительный текст':'Текст материала',data.body,{rows:12,max:50000})+'<p class="muted">Можно использовать **жирный текст**, заголовки ##, списки с «-» и ссылки [текст](https://…).</p>';
       if(type==='lesson')fields+=field('takeaway','Главная мысль',data.takeaway,{rows:3});
-      fields+=`<h3>Фото и видео</h3><p class="muted">До 8 вложений. Фото можно загрузить с устройства или добавить по HTTPS-ссылке. Для видео: YouTube, прямая ссылка MP4/WebM или ссылка на страницу просмотра.</p>${data.media.map((item,i)=>`<fieldset class="cms-card"><legend>Вложение ${i+1}</legend><label>Тип<select name="mediaType${i}"><option value="image" ${item.type==='image'?'selected':''}>Фото</option><option value="video" ${item.type==='video'?'selected':''}>Видео</option></select></label>${field(`mediaUrl${i}`,'Ссылка https://',item.url,{type:'url',max:2048})}${field(`mediaCaption${i}`,'Подпись',item.caption,{max:300})}${button(`remove-media:${i}`,'Удалить вложение')}</fieldset>`).join('')}<div class="manage-actions">${button('add-image','+ Фото по ссылке')}${button('add-video','+ Видео по ссылке')}<label class="btn secondary cms-upload">Загрузить фото<input type="file" id="cms-photo" accept="image/jpeg,image/png,image/webp"></label></div>`;
+      if(type==='guide')fields+=`<label>Вложение<select name="attachment">${[['original','Исходное вложение'],['none','Без вложения'],['photo','Новое фото'],['document','PDF']].map(([value,label])=>`<option value="${value}" ${data.attachment===value?'selected':''}>${label}</option>`).join('')}</select></label>${field('attachmentUrl','Ссылка на новое фото или PDF',data.attachmentUrl,{type:'url',max:2048})}<label class="btn secondary cms-upload">Загрузить фото или PDF<input type="file" id="cms-guide-file" accept="image/jpeg,image/png,image/webp,application/pdf"></label><p class="muted">PDF — до 1 МБ. Для исходного вложения ссылка не нужна.${key==='guide:vpn'?' В тексте VPN используйте {{vpn_config}}: бот подставит настроенную ссылку при отправке.':''}</p>`;
+      else fields+=`<h3>Фото и видео</h3><p class="muted">До 8 вложений. Фото можно загрузить с устройства или добавить по HTTPS-ссылке. Для видео: YouTube, прямая ссылка MP4/WebM или ссылка на страницу просмотра.</p>${data.media.map((item,i)=>`<fieldset class="cms-card"><legend>Вложение ${i+1}</legend><label>Тип<select name="mediaType${i}"><option value="image" ${item.type==='image'?'selected':''}>Фото</option><option value="video" ${item.type==='video'?'selected':''}>Видео</option></select></label>${field(`mediaUrl${i}`,'Ссылка https://',item.url,{type:'url',max:2048})}${field(`mediaCaption${i}`,'Подпись',item.caption,{max:300})}${button(`remove-media:${i}`,'Удалить вложение')}</fieldset>`).join('')}<div class="manage-actions">${button('add-image','+ Фото по ссылке')}${button('add-video','+ Видео по ссылке')}<label class="btn secondary cms-upload">Загрузить фото<input type="file" id="cms-photo" accept="image/jpeg,image/png,image/webp"></label></div>`;
     }
-    editor.innerHTML=`<form class="manage-form cms-form"><p class="cms-state">${record.published?'Есть опубликованная версия':'Пока используется исходный материал'}${record.updatedAt?' · Сохранено '+esc(new Date(record.updatedAt).toLocaleString('ru-RU')):''}</p>${fields}<div class="manage-actions cms-actions">${button('preview','Предпросмотр')}${button('save','Сохранить черновик')}<button class="btn" type="button" data-action="publish">Опубликовать</button>${button('restore','Вернуть предыдущую публикацию')}${button('reload','Загрузить свежую версию')}</div><p class="form-status" role="status">${esc(message)}</p><section id="cms-preview" class="article cms-preview" hidden aria-label="Предпросмотр"></section></form>`;
-    editor.querySelector('[data-action=restore]').disabled=!record.previous;
+    editor.innerHTML=`<form class="manage-form cms-form"><p class="cms-state">${record.published?'Есть опубликованная версия':'Пока используется исходный материал'}${record.updatedAt?' · Сохранено '+esc(new Date(record.updatedAt).toLocaleString('ru-RU')):''}</p>${fields}<div class="manage-actions cms-actions">${button('preview','Предпросмотр')}${button('save','Сохранить черновик')}${permissions.publish?'<button class="btn" type="button" data-action="publish">Опубликовать</button>':''}${button('reload','Загрузить свежую версию')}</div><p class="form-status" role="status">${esc(message)}</p><section id="cms-preview" class="article cms-preview" hidden aria-label="Предпросмотр"></section></form>`;
+    editor.insertAdjacentHTML('beforeend',`<details class="cms-card"><summary>История версий</summary><p class="muted">До 20 последних сохранений. Восстановление создаёт черновик и не меняет публикацию.</p>${(record.history||[]).slice().reverse().map(h=>`<div class="manage-history-row"><span>${esc(new Date(h.at).toLocaleString('ru-RU'))} · ${esc(h.actor?.name||'Администратор')}</span>${button('history:'+h.version,'Восстановить в черновик')}</div>`).join('')||'<p class="muted">История появится после изменений.</p>'}</details>`);
   }
   async function load(){
     const requestId=++loadId;busy=true;select.disabled=true;editor.innerHTML='<p class="notice">Загрузка материала…</p>';
     try{
       const saved=await api('/api/admin/content?key='+encodeURIComponent(key));
       let reference={};if(contentEntry(key).type==='reference'&&!saved.draft&&!saved.published){const response=await fetch('./reference.json');if(!response.ok)throw new Error('Не удалось загрузить исходный конспект');reference=await response.json()}
-      if(!active()||requestId!==loadId)return;record=saved;data=structuredClone(saved.draft||saved.published||defaultContent(key,reference));dirty=false;draw();
+      if(!active()||requestId!==loadId)return;record=saved;data=structuredClone(saved.draft||saved.published||saved.defaultData||defaultContent(key,reference));dirty=false;session.reset();draw();
     }catch(error){if(active()&&requestId===loadId)editor.innerHTML=`<div class="notice" role="status">${esc(error.message)}</div>${button('reload','Повторить загрузку')}`}
     finally{if(active()&&requestId===loadId){busy=false;select.disabled=false}}
   }
   select.addEventListener('change',()=>{if(!canLeave()){select.value=key;return}key=select.value;load()});
   editor.addEventListener('submit',e=>e.preventDefault());
-  editor.addEventListener('input',()=>{dirty=true;status('Есть несохранённые изменения.')});
+  editor.addEventListener('input',()=>{dirty=true;session.change()});
   editor.addEventListener('change',async event=>{
-    if(event.target.id!=='cms-photo')return;const file=event.target.files[0];if(!file||busy)return;
+    if(!['cms-photo','cms-guide-file'].includes(event.target.id))return;const file=event.target.files[0];if(!file||busy)return;
+    try{await session.flush()}catch(error){status(error.message);return}
     capture();if(data.media.length>=8){status('Можно добавить до 8 вложений.');return}lock(true);status('Подготавливаем и загружаем фото…');
-    try{const blob=await photoBlob(file);const result=await api('/api/admin/media',{method:'POST',headers:{'Content-Type':blob.type},body:blob});if(!active())return;data.media.push({type:'image',url:result.url,caption:''});dirty=true;draw('Фото добавлено в форму. Сохраните черновик или опубликуйте материал.')}catch(error){status(error.message)}finally{if(active())lock(false)}
+    try{const blob=file.type==='application/pdf'?file:await photoBlob(file);if(blob.size>1024*1024)throw new Error('PDF должен быть меньше 1 МБ.');const result=await api('/api/admin/media',{method:'POST',headers:{'Content-Type':blob.type},body:blob});if(!active())return;if(contentEntry(key).type==='guide'){data.attachment=blob.type==='application/pdf'?'document':'photo';data.attachmentUrl=result.url}else data.media.push({type:'image',url:result.url,caption:''});dirty=true;draw('Вложение добавлено.');session.change()}catch(error){status(error.message)}finally{if(active())lock(false)}
   });
   editor.addEventListener('click',async event=>{
     const action=event.target.closest('[data-action]')?.dataset.action;if(!action||busy)return;
     if(action==='reload'){if(canLeave())load();return}
     capture();
+    if(action.startsWith('history:')){try{await session.flush();lock(true);record=await api('/api/admin/content',{method:'PUT',body:JSON.stringify({key,version:record.version,action:'restore_draft',restoreVersion:action.slice(8)})});data=structuredClone(record.draft);dirty=false;session.reset();draw('Версия восстановлена в черновик.')}catch(error){status(error.message)}finally{lock(false)}return}
     if(['save','publish','restore','preview'].includes(action)){
       try{
-        const valid=action==='restore'?null:validateContent(key,data);
+        let valid=action==='restore'?null:validateContent(key,data,{draft:action==='save'});
+        if(action!=='preview'){await session.flush();if(action==='save'){status('Черновик сохранён. Участники его не видят.');return}capture();valid=action==='restore'?null:validateContent(key,data)}
         if(action==='preview'){
           const preview=editor.querySelector('#cms-preview');preview.hidden=false;
           preview.innerHTML=contentEntry(key).type==='quiz'?valid.questions.map((q,i)=>`<h3>${i+1}. ${esc(q.text)}</h3><ul>${q.options.map((o,j)=>`<li>${j===q.correct?'✓ ':''}${esc(o)}</li>`).join('')}</ul><p>${esc(q.explanation)}</p>`).join(''):contentEntry(key).type==='glossary'?valid.terms.map(([t,d])=>`<h3>${esc(t)}</h3><p>${esc(d)}</p>`).join(''):`<h1>${esc(valid.title)}</h1>${contentEntry(key).type==='page'?pages[key.split(':')[1]].fields.filter(f=>f.key!=='title').map(f=>`<p><small>${esc(f.label)}</small><br>${esc(valid[f.key])}</p>`).join(''):''}${valid.description?`<p>${esc(valid.description)}</p>`:''}${contentHTML(valid)}${valid.takeaway?`<div class="takeaway">${esc(valid.takeaway)}</div>`:''}`;
@@ -91,7 +99,7 @@ export function mountContentEditor(panel,api,{initialKey,onPublish}={}){
         if(action==='restore'&&!window.confirm('Заменить текущую публикацию и черновик предыдущей опубликованной версией?'))return;
         lock(true);status('Сохраняем…');
         const saved=await api('/api/admin/content',{method:'PUT',body:JSON.stringify({key,version:record.version,action,data:valid})});
-        if(!active())return;record=saved;data=structuredClone(saved.draft);dirty=false;
+        if(!active())return;record=saved;data=structuredClone(saved.draft);dirty=false;session.reset();
         if(action!=='save')onPublish?.(key,saved.published);
         draw(action==='save'?'Черновик сохранён. Участники его не видят.':action==='restore'?'Предыдущая публикация восстановлена.':'Опубликовано. Участники увидят изменения при открытии приложения.');
       }catch(error){status(error.message)}finally{if(active())lock(false)}
@@ -108,7 +116,7 @@ export function mountContentEditor(panel,api,{initialKey,onPublish}={}){
     else if(['add-image','add-video'].includes(kind)&&data.media.length<8)data.media.push({type:kind==='add-image'?'image':'video',url:'',caption:''});
     else if(kind==='remove-media')data.media.splice(i,1);
     else {status('Достигнут предел количества элементов.');return}
-    dirty=true;draw('Есть несохранённые изменения.');
+    dirty=true;draw('Есть несохранённые изменения.');session.change();
   });
   load();
 }

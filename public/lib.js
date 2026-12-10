@@ -18,6 +18,7 @@ export function markdown(text) {
     const heading=chunk.match(/^(#{1,3}) (.*)$/);
     if(heading)return `<h${heading[1].length}>${inline(heading[2])}</h${heading[1].length}>`;
     if(chunk.startsWith('- '))return '<ul>'+chunk.split('\n').map(l=>`<li>${inline(l.replace(/^- (\[ \] )?/,''))}</li>`).join('')+'</ul>';
+    if(chunk.startsWith('> '))return '<blockquote>'+chunk.split('\n').map(l=>inline(l.replace(/^> ?/,''))).join('<br>')+'</blockquote>';
     return `<p>${inline(chunk).replace(/\n/g,'<br>')}</p>`;
   }).join('');
 }
