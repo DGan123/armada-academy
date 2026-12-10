@@ -1,33 +1,33 @@
 import { bybitImage } from './bybit-image.mjs';
 
-const caption=`📈 <b>Bybit — краткая инструкция</b>
+const caption=`<b>Bybit — краткая инструкция</b>
 
-<b>1️⃣ Скачайте приложение:</b>
-<a href="https://play.google.com/store/apps/details?id=com.bybit.app"><b>Bybit</b></a> 👈☝
+<b>1. Установите приложение</b>
+<a href="https://play.google.com/store/apps/details?id=com.bybit.app">Скачать Bybit для Android</a>
 
-2️⃣ <b>Зарегистрируйтесь через email или номер телефона.</b>
+<b>2. Создайте аккаунт</b>
+Зарегистрируйтесь по email или номеру телефона.
 
-3️⃣ <b>Пройдите верификацию личности (KYC):</b>
-<blockquote><i>Standard — основной уровень для работы с платформой;
-Advanced / Pro — для повышенных лимитов и дополнительных возможностей.</i></blockquote>
+<b>3. Пройдите верификацию (KYC)</b>
+<blockquote><b>Standard</b> — основной уровень.
+<b>Advanced / Pro</b> — повышенные лимиты и дополнительные возможности.</blockquote>
 
-4️⃣ <b>Обязательно подключите Google Authenticator (2FA) для защиты аккаунта и вывода средств.</b>
+<b>4. Защитите аккаунт</b>
+Подключите Google Authenticator (2FA) для защиты аккаунта и вывода средств.
 
-5️⃣ <b>После настройки можно:</b>
-<blockquote expandable><i>❤️ покупать и продавать криптовалюту;
-❤️ хранить USDT, BTC, ETH и другие активы;
-❤️ пополнять и выводить криптовалюту;
-❤️ пользоваться P2P;
-❤️ обменивать валюты;
-❤️ торговать на Spot и Futures;
-❤️ использовать Earn, Copy Trading и торговых ботов.</i></blockquote>
+<b>5. Изучите возможности</b>
+<blockquote expandable>• Покупка, продажа и хранение USDT, BTC, ETH и других активов.
+• Пополнение, вывод, обмен и P2P.
+• Торговля на Spot и Futures.
+• Earn, Copy Trading и торговые боты.</blockquote>
 
-6️⃣ <b>Для первого пополнения используйте небольшую тестовую сумму. После успешного зачисления можно работать с основной суммой.</b>
+<b>6. Начните с тестовой суммы</b>
+Сначала внесите небольшую сумму. Убедитесь, что она зачислена, затем переходите к основным операциям.
 
-<b>Порядок:</b>
-<i>Скачать → регистрация → KYC → Google Authenticator → тестовое пополнение → основные операции.</i>
+<b>Порядок действий</b>
+<blockquote>Установка → регистрация → KYC → 2FA → тестовое пополнение → основные операции.</blockquote>
 
-Дополнительно — <a href="https://vchange.io/">https://vchange.io/</a>`;
+<b>Дополнительно:</b> <a href="https://vchange.io/">vchange.io</a>`;
 
 export async function sendBybitGuide(env,chatId,telegram){
   const raw=atob(bybitImage),bytes=new Uint8Array(raw.length);
