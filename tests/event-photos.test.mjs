@@ -64,6 +64,8 @@ test('one photo and authored caption are sent once for announcements and each sc
     for(const [i,call] of calls.entries()){
       assert.equal(call.method,'sendPhoto');assert.equal(call.body.chat_id,'-100111');assert.equal(call.body.photo,i<2?photo:event.photoUrl);
       assert.equal(call.body.text,undefined);assert.equal(call.body.parse_mode,undefined);assert.ok(call.body.caption.length<=1024);
+      assert.deepEqual(call.body.caption_entities.map(e=>e.type),['bold','bold','blockquote']);
+      const title=call.body.caption_entities[1];assert.equal(call.body.caption.slice(title.offset,title.offset+title.length),event.title);
       assert.equal(call.body.reply_markup.inline_keyboard[0][0].url,event.joinUrl);assert.equal(call.body.ephemeral_message_parameters,undefined);
     }
     assert.equal((await notificationStatus(env,event.id)).deliveries.filter(d=>d.status==='sent').length,6);
@@ -83,7 +85,10 @@ test('long photo publications preserve full text, escaping and one attachment in
       const expected=notificationMessageText(event,i?'reminder':'announcement',i?60:0,{60:reminder});
       assert.equal(call.method,'sendRichMessage');assert.equal(call.body.text,undefined);assert.equal(call.body.caption,undefined);
       assert.ok(expected.endsWith(i?reminder:description));assert.ok(!expected.endsWith('…'));
-      assert.equal(call.body.rich_message.html,'<img src="tg://photo?id=event_photo"/><p>'+escapeHTML(expected).replaceAll('\n','<br>')+'</p>');
+      assert.ok(!call.body.rich_message.html.includes('<script>'));
+      assert.ok(call.body.rich_message.html.includes('<blockquote>Начало: '));
+      assert.ok(call.body.rich_message.html.includes('<p><b>'+escapeHTML(event.title)+'</b></p>'));
+      assert.ok(call.body.rich_message.html.endsWith('<p>'+escapeHTML(i?reminder:description).replaceAll('\n','<br>')+'</p>'));
       assert.deepEqual(call.body.rich_message.media,[{id:'event_photo',media:{type:'photo',media:photo}}]);
       assert.equal(call.body.reply_markup.inline_keyboard[0][0].url,event.joinUrl);
     }
