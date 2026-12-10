@@ -5,6 +5,7 @@ import { DEFAULT_REGISTRATION_URL, externalURL, validateEvent } from '../public/
 import { listEvents, saveEvent, bindNotificationGroup, notificationTarget, notificationStatus, configureNotifications, runEventReminders } from './events.mjs';
 import { publishedContent, editContent, uploadMedia, readMedia, boundedBody } from './content.mjs';
 import { sendVpnGuide } from './vpn.mjs';
+import { sendCommunicationGuide } from './communication.mjs';
 const SUPPORT_LABEL='💬 Поддержка';
 const SUPPORT_URL='https://t.me/ArmadaCommunitySUPPORT?text='+encodeURIComponent('Здравствуйте! У меня вопрос по Armada Community. Помогите, пожалуйста.');
 const INSTRUCTIONS_LABEL='📖 Инструкция';
@@ -134,6 +135,7 @@ async function botUpdate(update,env){
     if(callback.data==='menu:main')await sendMainMenu(env,chat.id);
     else if(callback.data==='menu:instructions')await sendInstructionsMenu(env,chat.id);
     else if(callback.data==='vpn:guide')await sendVpnGuide(env,chat.id,telegram);
+    else if(callback.data==='guide:communication')await sendCommunicationGuide(env,chat.id,telegram);
     else await sendInstructionPlaceholder(env,chat.id,section);
     return;
   }
@@ -143,7 +145,11 @@ async function botUpdate(update,env){
   const [cmd,...args]=msg.text.trim().split(/\s+/);const command=['меню','главное меню'].includes(input)?'/start':cmd.split('@')[0].toLowerCase();const reply=(text,extra={})=>telegram(env,'sendMessage',{chat_id:msg.chat.id,text,...extra});
   if(['инструкция','инструкции'].includes(input)||command==='/instructions'){await sendInstructionsMenu(env,msg.chat.id);return;}
   const section=instructionSections.slice(1).find(item=>item.label.toLowerCase()===input)||(['buy crypto','купить крипту'].includes(input)?instructionSections.find(item=>item.callback==='guide:crypto'):null);
-  if(section){await sendInstructionPlaceholder(env,msg.chat.id,section);return;}
+  if(section){
+    if(section.callback==='guide:communication')await sendCommunicationGuide(env,msg.chat.id,telegram);
+    else await sendInstructionPlaceholder(env,msg.chat.id,section);
+    return;
+  }
   if(['нужна помощь','есть вопросы или нужна помощь?','поддержка'].includes(input)){await reply('Есть вопросы или нужна помощь?\n\nОткройте чат поддержки. Сообщение будет заполнено — при необходимости дополните его и нажмите «Отправить».',{reply_markup:{inline_keyboard:[[{text:SUPPORT_LABEL,url:SUPPORT_URL}]]}});return;}
   if(['открыть академию','академия'].includes(input)){
     const url=new URL(env.APP_URL);if(url.protocol!=='https:')throw new Error('Invalid app URL');
