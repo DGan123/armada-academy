@@ -50,7 +50,7 @@ test('event photo API persists, replaces and removes photos while preserving old
 });
 
 test('one photo and authored caption are sent once for announcements and each scheduled reminder',async()=>{
-  const env=fixture(),calls=[];const telegram=async(_,method,body)=>{calls.push({method,body});return {message_id:calls.length}};
+  const env=fixture(),calls=[];const telegram=async(_,method,body)=>{if(method==='deleteMessages')return true;calls.push({method,body});return {message_id:calls.length}};
   try{
     let event=await saveEvent(env,sample());assert.equal(calls.length,0);
     await configureNotifications(env,event.id,{action:'announce',minutes:[60,30,15,7,0],texts:{60:'Через час ждём вас!',0:'Присоединяйтесь сейчас!'}},telegram,clock);
@@ -73,7 +73,7 @@ test('one photo and authored caption are sent once for announcements and each sc
 });
 
 test('long photo publications preserve full text, escaping and one attachment in one rich message',async()=>{
-  const env=fixture(),calls=[];const telegram=async(_,method,body)=>{calls.push({method,body});return {message_id:calls.length}};
+  const env=fixture(),calls=[];const telegram=async(_,method,body)=>{if(method==='deleteMessages')return true;calls.push({method,body});return {message_id:calls.length}};
   try{
     const description=('<script> & текст\n😀 '.repeat(230)).slice(0,3970)+' КОНЕЦ';
     const event=await saveEvent(env,sample({description}));
