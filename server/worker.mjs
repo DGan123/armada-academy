@@ -6,20 +6,36 @@ import { listEvents, saveEvent, bindNotificationGroup, notificationTarget, notif
 import { publishedContent, editContent, uploadMedia, readMedia, boundedBody } from './content.mjs';
 import { sendVpnGuide } from './vpn.mjs';
 const SUPPORT_LABEL='💬 Поддержка';
-const BUY_CRYPTO_URL='https://www.bestchange.net/visa-mastercard-rub-to-tether-trc20.html';
-const BUY_CRYPTO_GUIDE=`Как купить криптовалюту через <a href="${BUY_CRYPTO_URL}"><b>BestChange</b></a>:
-
-1. <b>Подготовьте адрес кошелька</b> для нужной монеты и сети, например USDT в сети TRC20.
-2. <b>Выберите направление:</b> в «Отдаёте» — ваш банк или способ оплаты, в «Получаете» — криптовалюту и сеть.
-3. <b>Выберите обменник:</b> сравните курс, минимальную сумму, отзывы и открытые претензии.
-4. <b>Создайте заявку</b> на сайте обменника: укажите сумму и адрес кошелька, проверьте комиссии и условия.
-5. <b>Оплатите заявку</b> по указанным реквизитам. Сохраните чек и номер заявки.
-6. <b>Дождитесь поступления криптовалюты</b> на кошелёк.
-
-<b>Важно:</b> сеть в обменнике и кошельке должна совпадать. Никому не передавайте seed-фразу — секретные слова восстановления кошелька.
-
-Если возникнут вопросы, пишите в <a href="https://t.me/ArmadaCommunitySUPPORT"><b>поддержку Armada Community</b></a>.`;
 const SUPPORT_URL='https://t.me/ArmadaCommunitySUPPORT?text='+encodeURIComponent('Здравствуйте! У меня вопрос по Armada Community. Помогите, пожалуйста.');
+const INSTRUCTIONS_LABEL='📖 Инструкция';
+const MAIN_MENU_LABEL='🏠 Главное меню';
+const instructionSections=[
+  {label:'🌐 VPN',callback:'vpn:guide'},
+  {label:'Биржи и кошельки',callback:'guide:exchanges'},
+  {label:'Покупка крипты',callback:'guide:crypto'},
+  {label:'Банки: что важно знать!',callback:'guide:banks'},
+  {label:'Как общаться без VPN',callback:'guide:communication'},
+  {label:'Навигация по проекту',callback:'guide:navigation'}
+];
+const mainKeyboard={keyboard:[[{text:'🎓 Академия'},{text:'👤 Личный кабинет'}],[{text:INSTRUCTIONS_LABEL}],[{text:MAIN_MENU_LABEL},{text:SUPPORT_LABEL}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false};
+async function sendMainMenu(env,chatId,admin=false){
+  const url=new URL(env.APP_URL);if(url.protocol!=='https:')throw new Error('Invalid app URL');
+  if(admin)url.hash='/admin';
+  await telegram(env,'sendMessage',{chat_id:chatId,text:'Добро пожаловать в Armada Academy!\n\n8 модулей, 24 коротких урока, тесты и библиотека по материалам Armada HUB. Учитесь в своём темпе.\n\nВыберите раздел. VPN и другие полезные материалы находятся в разделе «Инструкция».',reply_markup:{inline_keyboard:[
+    [{text:'🎓 Академия',web_app:{url:url.href}}],
+    [{text:'👤 Личный кабинет',url:'https://app.armadacommunity.com/ru/login'}],
+    [{text:INSTRUCTIONS_LABEL,callback_data:'menu:instructions'}],
+    [{text:MAIN_MENU_LABEL,callback_data:'menu:main'}],
+    [{text:SUPPORT_LABEL,url:SUPPORT_URL}]
+  ]}});
+  await telegram(env,'sendMessage',{chat_id:chatId,text:'Меню всегда доступно на клавиатуре. Нажмите «🏠 Главное меню», чтобы вернуться к разделам.',reply_markup:mainKeyboard});
+}
+async function sendInstructionsMenu(env,chatId){
+  await telegram(env,'sendMessage',{chat_id:chatId,text:'📖 Инструкция\n\nВыберите раздел:',reply_markup:{inline_keyboard:[...instructionSections.map(section=>[{text:section.label,callback_data:section.callback}]),[{text:'← Главное меню',callback_data:'menu:main'}]]}});
+}
+async function sendInstructionPlaceholder(env,chatId,section){
+  await telegram(env,'sendMessage',{chat_id:chatId,text:section.label+'\n\nИнструкция скоро появится.',reply_markup:{inline_keyboard:[[{text:'← К инструкциям',callback_data:'menu:instructions'}]]}});
+}
 const securityHeaders={'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'",'Strict-Transport-Security':'max-age=31536000'};
 const json=(body,status=200,headers={})=>new Response(JSON.stringify(body),{status,headers:{...securityHeaders,'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...headers}});
 async function readJSON(request,limit){
@@ -111,22 +127,30 @@ async function botUpdate(update,env){
   const callback=update.callback_query;
   if(callback){
     const chat=callback.message?.chat;
-    if(callback.data!=='vpn:guide'||chat?.type!=='private'||chat.id!==callback.from?.id)return;
+    if(chat?.type!=='private'||!Number.isSafeInteger(callback.from?.id)||callback.from.id<=0||chat.id!==callback.from.id)return;
+    const section=instructionSections.find(item=>item.callback===callback.data);
+    if(!section&&!['menu:instructions','menu:main'].includes(callback.data))return;
     await telegram(env,'answerCallbackQuery',{callback_query_id:callback.id});
-    await sendVpnGuide(env,chat.id,telegram);return;
+    if(callback.data==='menu:main')await sendMainMenu(env,chat.id);
+    else if(callback.data==='menu:instructions')await sendInstructionsMenu(env,chat.id);
+    else if(callback.data==='vpn:guide')await sendVpnGuide(env,chat.id,telegram);
+    else await sendInstructionPlaceholder(env,chat.id,section);
+    return;
   }
   const msg=update.message;
   if(!msg||msg.chat?.type!=='private'||!Number.isSafeInteger(msg.from?.id)||msg.from.id<=0||msg.chat.id!==msg.from.id||typeof msg.text!=='string')return;
-  const input=msg.text.trim().replace(/^[🎓👤🌐💬💳🏠]\uFE0F?\s*/u,'').trim().toLowerCase();
+  const input=msg.text.trim().replace(/^[🎓👤🌐💬💳🏠📖]\uFE0F?\s*/u,'').trim().toLowerCase();
   const [cmd,...args]=msg.text.trim().split(/\s+/);const command=['меню','главное меню'].includes(input)?'/start':cmd.split('@')[0].toLowerCase();const reply=(text,extra={})=>telegram(env,'sendMessage',{chat_id:msg.chat.id,text,...extra});
+  if(['инструкция','инструкции'].includes(input)||command==='/instructions'){await sendInstructionsMenu(env,msg.chat.id);return;}
+  const section=instructionSections.slice(1).find(item=>item.label.toLowerCase()===input)||(['buy crypto','купить крипту'].includes(input)?instructionSections.find(item=>item.callback==='guide:crypto'):null);
+  if(section){await sendInstructionPlaceholder(env,msg.chat.id,section);return;}
   if(['нужна помощь','есть вопросы или нужна помощь?','поддержка'].includes(input)){await reply('Есть вопросы или нужна помощь?\n\nОткройте чат поддержки. Сообщение будет заполнено — при необходимости дополните его и нажмите «Отправить».',{reply_markup:{inline_keyboard:[[{text:SUPPORT_LABEL,url:SUPPORT_URL}]]}});return;}
   if(['открыть академию','академия'].includes(input)){
     const url=new URL(env.APP_URL);if(url.protocol!=='https:')throw new Error('Invalid app URL');
     // Inline launch preserves signed Telegram identity for progress and admin access.
-    await reply('Нажмите кнопку, чтобы открыть академию:',{reply_markup:{inline_keyboard:[[{text:'🎓 Открыть академию',web_app:{url:url.href}}]]}});return;
+    await reply('Нажмите кнопку, чтобы открыть академию:',{reply_markup:{inline_keyboard:[[{text:'🎓 Академия',web_app:{url:url.href}}]]}});return;
   }
   if(['личный кабинет armada','личный кабинет'].includes(input)){await reply('Перейдите в личный кабинет Armada:',{reply_markup:{inline_keyboard:[[{text:'👤 Личный кабинет',url:'https://app.armadacommunity.com/ru/login'}]]}});return;}
-  if(['buy crypto','купить крипту'].includes(input)){await reply(BUY_CRYPTO_GUIDE,{parse_mode:'HTML',link_preview_options:{is_disabled:true},reply_markup:{inline_keyboard:[[{text:'💳 Купить крипту',url:BUY_CRYPTO_URL}]]}});return;}
   if(command==='/id'){await reply(`Ваш Telegram ID: ${msg.from.id}`);return;}
   if(command==='/vpn'||input==='vpn'){await sendVpnGuide(env,msg.chat.id,telegram);return;}
   if(command==='/claimadmin'){
@@ -139,10 +163,7 @@ async function botUpdate(update,env){
     await env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(command==='/setchannel'?'channel_url':'chat_url',url).run();await reply('Ссылка сохранена. Она появится в разделе «Сообщество».');return;
   }
   if(['/start','/learn','/help'].includes(command)){
-    const url=new URL(env.APP_URL);if(url.protocol!=='https:')throw new Error('Invalid app URL');
-    if(command==='/start'&&args[0]==='admin')url.hash='/admin';
-    await reply('Добро пожаловать в Armada Academy!\n\n8 модулей, 24 коротких урока, тесты и библиотека по материалам Armada HUB. Учитесь в своём темпе.\n\n/start — все возможности бота\n/learn — открыть обучение\n/vpn — подключение к VPN\n/id — ваш Telegram ID\n/help — помощь', {reply_markup:{inline_keyboard:[[{text:'🎓 Открыть академию',web_app:{url:url.href}}],[{text:'👤 Личный кабинет',url:'https://app.armadacommunity.com/ru/login'}],[{text:'🌐 VPN',callback_data:'vpn:guide'}],[{text:'💳 Купить крипту',url:BUY_CRYPTO_URL}],[{text:SUPPORT_LABEL,url:SUPPORT_URL}]]}});
-    await reply('Выберите действие на клавиатуре. «🏠 Главное меню» снова покажет все возможности бота.',{reply_markup:{keyboard:[[{text:'🎓 Академия'},{text:'👤 Личный кабинет'}],[{text:'🌐 VPN'},{text:SUPPORT_LABEL}],[{text:'💳 Купить крипту'},{text:'🏠 Главное меню'}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false}});
+    await sendMainMenu(env,msg.chat.id,command==='/start'&&args[0]==='admin');
   }
 }
 export default {async scheduled(controller,env){await runEventReminders(env,telegram)},async fetch(request,env){
