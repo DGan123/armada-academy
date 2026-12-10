@@ -2,7 +2,7 @@ import { validateInitData, secureEqual } from './auth.mjs';
 import { modules } from '../public/curriculum.js';
 import { cleanProgress } from '../public/lib.js';
 import { DEFAULT_REGISTRATION_URL, externalURL, validateEvent } from '../public/community-data.js';
-import { listEvents, saveEvent, bindNotificationGroup, notificationStatus, configureNotifications, runEventReminders } from './events.mjs';
+import { listEvents, saveEvent, bindNotificationGroup, notificationTarget, notificationStatus, configureNotifications, runEventReminders } from './events.mjs';
 import { publishedContent, editContent, uploadMedia, readMedia, boundedBody } from './content.mjs';
 import { sendVpnGuide } from './vpn.mjs';
 const SUPPORT_LABEL='💬 Поддержка';
@@ -53,13 +53,36 @@ async function saveUser(env,user){await env.DB.prepare('INSERT INTO users (id,fi
 async function getProgress(env,id){const rows=await env.DB.prepare('SELECT item_id,kind FROM progress WHERE user_id = ?').bind(id).all();return cleanProgress({completed:rows.results.filter(r=>r.kind==='lesson').map(r=>r.item_id),passed:rows.results.filter(r=>r.kind==='quiz').map(r=>r.item_id)},modules);}
 async function stats(env){const users=await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first();const counts=await env.DB.prepare('SELECT kind, COUNT(*) AS n FROM progress GROUP BY kind').all();return {users:users.n,lessons:counts.results.find(r=>r.kind==='lesson')?.n||0,quizzes:counts.results.find(r=>r.kind==='quiz')?.n||0};}
 function telegramURL(value){try{const u=new URL(value);return u.protocol==='https:'&&u.hostname==='t.me'&&!u.username&&!u.password&&u.pathname.length>1?u.href:null}catch{return null}}
-export async function telegram(env,method,body){if(!env.BOT_TOKEN)throw new Error('Bot unavailable');const multipart=body instanceof FormData;const response=await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`,{method:'POST',...(multipart?{body}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),signal:AbortSignal.timeout(multipart?25000:10000)});const result=await response.json();if(!response.ok||!result.ok)throw Object.assign(new Error('Telegram API failed'),{telegramRejected:result.ok===false&&result.error_code>=400&&result.error_code<500});return result.result;}
+export async function telegram(env,method,body){if(!env.BOT_TOKEN)throw new Error('Bot unavailable');const multipart=body instanceof FormData;const response=await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`,{method:'POST',...(multipart?{body}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),signal:AbortSignal.timeout(multipart?25000:10000)});const result=await response.json();if(!response.ok||!result.ok)throw Object.assign(new Error('Telegram API failed'),{telegramRejected:result.ok===false&&result.error_code>=400&&result.error_code<500,telegramErrorCode:result.error_code||response.status});return result.result;}
+const groupConnectionCommand=msg=>typeof msg?.text==='string'&&/^\/connectevents(?:@armadacommunityhub_bot)?$/i.test(msg.text.trim());
+function groupReactionMessage(msg){
+  if(!['group','supergroup'].includes(msg?.chat?.type)||!Number.isSafeInteger(msg.chat.id)||msg.chat.id>=0)return false;
+  if(!Number.isSafeInteger(msg.message_id)||msg.message_id<=0||msg.ephemeral_message_id!==undefined||msg.sender_chat)return false;
+  if(!Number.isSafeInteger(msg.from?.id)||msg.from.id<=0||msg.from.is_bot!==false)return false;
+  // Only actual member content: service updates (joins, pins, topics, etc.)
+  // have none of these fields. Forwarded content sent by a member is included.
+  return (typeof msg.text==='string'&&msg.text.length>0)||['animation','audio','document','photo','sticker','video','video_note','voice','contact','dice','game','poll','venue','location','story','paid_media','live_photo','rich_message'].some(key=>msg[key]!=null);
+}
+async function reactToGroupMessage(msg,env){
+  if(!groupReactionMessage(msg))return;
+  const target=await notificationTarget(env);
+  if(target?.id!==String(msg.chat.id))return;
+  try{
+    await telegram(env,'setMessageReaction',{chat_id:msg.chat.id,message_id:msg.message_id,reaction:[{type:'emoji',emoji:'👍'}]});
+  }catch(error){
+    // Deleted messages, disabled reactions and lost access are terminal for
+    // this message. Rate limits, outages and ambiguous timeouts remain retryable:
+    // setting the same reaction again is idempotent and creates no chat messages.
+    if(![400,403,404].includes(error.telegramErrorCode))throw error;
+  }
+}
 async function groupBotUpdate(update,env){
   const callback=update.callback_query,msg=callback?.message||update.message;
   if(!['group','supergroup'].includes(msg?.chat?.type))return false;
-  // Groups are for announcements only. Old user commands and inline buttons
-  // stay inert, including buttons attached to previously sent messages.
-  if(callback||typeof msg.text!=='string'||!/^\/connectevents(?:@armadacommunityhub_bot)?$/i.test(msg.text.trim()))return true;
+  // Old commands and buttons stay inert; normal member messages receive only
+  // a reaction in the explicitly connected group, including command-like text.
+  if(callback)return true;
+  if(!groupConnectionCommand(msg)){await reactToGroupMessage(msg,env);return true;}
   const user=msg.from;
   // Anonymous/channel senders and malformed identities never receive private data.
   if(!Number.isSafeInteger(msg.chat.id)||msg.chat.id>=0||!Number.isSafeInteger(user?.id)||user.id<=0||user.is_bot||(!callback&&msg.sender_chat))return true;
@@ -137,7 +160,10 @@ export default {async scheduled(controller,env){await runEventReminders(env,tele
       const actor=update.message?.from?.id??update.callback_query?.from?.id;
       // Only trust the actor after verifying Telegram's webhook secret. Acknowledge spam
       // without sending a reply, so Telegram does not retry and amplify the flood.
-      if(Number.isSafeInteger(actor)&&actor>0&&!await withinLimit(env,'BOT_LIMITER','bot:'+actor))return json({ok:true});
+      // Reactions do not execute commands or expose private data. Do not lose
+      // the 16th member message to the private bot's 15 commands/minute limit.
+      const reactionOnly=!update.callback_query&&groupReactionMessage(update.message)&&!groupConnectionCommand(update.message);
+      if(!reactionOnly&&Number.isSafeInteger(actor)&&actor>0&&!await withinLimit(env,'BOT_LIMITER','bot:'+actor))return json({ok:true});
       // Completed updates are skipped. Failed delivery remains retryable by Telegram.
       if(await env.DB.prepare('SELECT update_id FROM bot_updates WHERE update_id = ?').bind(update.update_id).first())return json({ok:true});
       await botUpdate(update,env);
