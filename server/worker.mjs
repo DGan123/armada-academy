@@ -7,6 +7,7 @@ import { publishedContent, editContent, uploadMedia, readMedia, boundedBody } fr
 import { sendVpnGuide } from './vpn.mjs';
 import { sendCommunicationGuide } from './communication.mjs';
 import { sendBybitGuide } from './bybit.mjs';
+import { sendBanksGuide } from './banks.mjs';
 const SUPPORT_LABEL='Поддержка';
 const SUPPORT_URL='https://t.me/ArmadaCommunitySUPPORT?text='+encodeURIComponent('Здравствуйте! У меня вопрос по Armada Community. Помогите, пожалуйста.');
 const INSTRUCTIONS_LABEL='Инструкция';
@@ -138,6 +139,7 @@ async function botUpdate(update,env){
     else if(callback.data==='vpn:guide')await sendVpnGuide(env,chat.id,telegram);
     else if(callback.data==='guide:communication')await sendCommunicationGuide(env,chat.id,telegram);
     else if(callback.data==='guide:exchanges')await sendBybitGuide(env,chat.id,telegram);
+    else if(callback.data==='guide:banks')await sendBanksGuide(env,chat.id,telegram);
     else await sendInstructionPlaceholder(env,chat.id,section);
     return;
   }
@@ -151,6 +153,7 @@ async function botUpdate(update,env){
   if(section){
     if(section.callback==='guide:communication')await sendCommunicationGuide(env,msg.chat.id,telegram);
     else if(section.callback==='guide:exchanges')await sendBybitGuide(env,msg.chat.id,telegram);
+    else if(section.callback==='guide:banks')await sendBanksGuide(env,msg.chat.id,telegram);
     else await sendInstructionPlaceholder(env,msg.chat.id,section);
     return;
   }
