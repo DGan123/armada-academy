@@ -207,7 +207,7 @@ test('instructions submenu opens six sections, keeps unfinished guides honest an
     assert.equal(sections[0].callback_data,'vpn:guide');assert.equal(buttons.at(-1).callback_data,'menu:main');
     for(const input of ['Инструкция','инструкции','/instructions']){calls.length=0;await deliver(text(input));assert.deepEqual(calls.map(c=>c.body),[menu]);}
     calls.length=0;await deliver(callback('menu:instructions'));assert.deepEqual(calls.map(c=>c.method),['answerCallbackQuery','sendMessage']);assert.deepEqual(calls[1].body,menu);
-    for(const section of sections.slice(1).filter(s=>!['guide:communication','guide:exchanges','guide:banks'].includes(s.callback_data))){
+    for(const section of sections.slice(1).filter(s=>!['guide:communication','guide:exchanges','guide:banks','guide:crypto'].includes(s.callback_data))){
       calls.length=0;const update=callback(section.callback_data);assert.equal((await deliver(update)).status,200);
       assert.deepEqual(calls.map(c=>c.method),['answerCallbackQuery','sendMessage']);
       const guide=calls[1].body;assert.equal(guide.chat_id,51);assert.ok(guide.text.startsWith('<b>'+section.text+'</b>'));assert.ok(guide.text.includes('Материал готовится.'));
@@ -215,13 +215,45 @@ test('instructions submenu opens six sections, keeps unfinished guides honest an
       assert.ok(!JSON.stringify(guide).includes('bestchange'));
       calls.length=0;await deliver(text(section.text));assert.deepEqual(calls.map(c=>c.body),[guide]);
     }
-    for(const legacy of ['Buy Crypto','💳 Купить крипту',' buy CRYPTO ','Покупка крипты']){calls.length=0;await deliver(text(legacy));assert.equal(calls.length,1);assert.ok(calls[0].body.text.startsWith('<b>Покупка криптовалюты</b>'));assert.ok(calls[0].body.text.includes('Материал готовится.'));}
     calls.length=0;await deliver(callback('menu:main'));assert.deepEqual(calls.map(c=>c.method),['answerCallbackQuery','sendMessage','sendMessage']);assert.equal(calls.at(-1).body.reply_markup.keyboard.flat().length,5);
     calls.length=0;
     for(const data of ['menu:instructions','menu:main',...sections.map(s=>s.callback_data)]){
       for(const changes of [{from:{id:52}},{from:{id:0}},{message:{chat:{id:-100111,type:'supergroup'}}},{message:undefined}])await deliver(callback(data,changes));
     }
     await deliver(callback('guide:unknown'));assert.equal(calls.length,0);
+  }finally{globalThis.fetch=originalFetch;env.DB.close()}
+});
+
+test('crypto purchase guide opens from current and legacy buttons without duplicate or group replies',async()=>{
+  const env=environment(),originalFetch=globalThis.fetch,calls=[];
+  globalThis.fetch=async(url,options)=>{calls.push({method:url.split('/').at(-1),body:JSON.parse(options.body)});return Response.json({ok:true,result:{message_id:1}})};
+  const deliver=body=>worker.fetch(new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':env.WEBHOOK_SECRET},body:JSON.stringify(body)}),env);
+  const callback=(id,changes={})=>({update_id:id,callback_query:{id:'query-'+id,data:'guide:crypto',from:{id:51},message:{chat:{id:51,type:'private'}},...changes}});
+  const message=(id,text,type='private')=>({update_id:id,message:{text,from:{id:51},chat:{id:type==='private'?51:-100111,type}}});
+  try{
+    assert.equal((await deliver(callback(970))).status,200);
+    assert.deepEqual(calls.map(c=>c.method),['answerCallbackQuery','sendMessage']);
+    assert.equal(calls[0].body.callback_query_id,'query-970');
+    const guide=calls[1].body;
+    assert.equal(guide.chat_id,51);assert.equal(guide.parse_mode,'HTML');
+    assert.ok(guide.text.startsWith('<b>Покупка криптовалюты</b>'));
+    for(const text of ['<b>1. Подготовьте адрес кошелька</b>','<b>6. Проверьте зачисление</b>','BestChange','TRC20','seed-фразу','<blockquote>'])assert.ok(guide.text.includes(text),text);
+    assert.ok(!guide.text.includes('Материал готовится.'));assert.ok(guide.text.length<=4096);
+    assert.deepEqual(guide.link_preview_options,{is_disabled:true});
+    assert.deepEqual(guide.reply_markup.inline_keyboard,[[{text:'Открыть BestChange',url:'https://www.bestchange.net/visa-mastercard-rub-to-tether-trc20.html'}],[{text:'← К инструкциям',callback_data:'menu:instructions'}]]);
+    await deliver(callback(970));assert.equal(calls.length,2,'a repeated update must not resend the guide');
+    let id=971;
+    for(const text of ['Покупка криптовалюты','Покупка крипты','Купить крипту','💳 Купить крипту','Buy Crypto',' buy CRYPTO ']){
+      calls.length=0;await deliver(message(id++,text));assert.deepEqual(calls,[{method:'sendMessage',body:guide}]);
+    }
+    calls.length=0;
+    await deliver(callback(id++,{data:'menu:instructions'}));
+    assert.deepEqual(calls.map(c=>c.method),['answerCallbackQuery','sendMessage']);
+    assert.ok(calls[1].body.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='guide:crypto'));
+    calls.length=0;
+    for(const type of ['group','supergroup'])await deliver(message(id++,'Покупка криптовалюты',type));
+    for(const changes of [{from:{id:52}},{message:{chat:{id:-100111,type:'supergroup'}}},{message:undefined}])await deliver(callback(id++,changes));
+    assert.equal(calls.length,0);
   }finally{globalThis.fetch=originalFetch;env.DB.close()}
 });
 
