@@ -6,6 +6,7 @@ import { listEvents, saveEvent, bindNotificationGroup, notificationTarget, notif
 import { publishedContent, editContent, uploadMedia, readMedia, boundedBody } from './content.mjs';
 import { sendVpnGuide } from './vpn.mjs';
 import { sendCommunicationGuide } from './communication.mjs';
+import { sendBybitGuide } from './bybit.mjs';
 const SUPPORT_LABEL='💬 Поддержка';
 const SUPPORT_URL='https://t.me/ArmadaCommunitySUPPORT?text='+encodeURIComponent('Здравствуйте! У меня вопрос по Armada Community. Помогите, пожалуйста.');
 const INSTRUCTIONS_LABEL='📖 Инструкция';
@@ -136,6 +137,7 @@ async function botUpdate(update,env){
     else if(callback.data==='menu:instructions')await sendInstructionsMenu(env,chat.id);
     else if(callback.data==='vpn:guide')await sendVpnGuide(env,chat.id,telegram);
     else if(callback.data==='guide:communication')await sendCommunicationGuide(env,chat.id,telegram);
+    else if(callback.data==='guide:exchanges')await sendBybitGuide(env,chat.id,telegram);
     else await sendInstructionPlaceholder(env,chat.id,section);
     return;
   }
@@ -147,6 +149,7 @@ async function botUpdate(update,env){
   const section=instructionSections.slice(1).find(item=>item.label.toLowerCase()===input)||(['buy crypto','купить крипту'].includes(input)?instructionSections.find(item=>item.callback==='guide:crypto'):null);
   if(section){
     if(section.callback==='guide:communication')await sendCommunicationGuide(env,msg.chat.id,telegram);
+    else if(section.callback==='guide:exchanges')await sendBybitGuide(env,msg.chat.id,telegram);
     else await sendInstructionPlaceholder(env,msg.chat.id,section);
     return;
   }
