@@ -1,6 +1,6 @@
 import { teamsImage } from './teams-image.mjs';
 
-const caption=`<b>Как общаться без VPN · Microsoft Teams</b>
+export const caption=`<b>Как общаться без VPN · Microsoft Teams</b>
 
 <blockquote>Перед началом отключите VPN. Регистрацию, установку и вход выполняйте без него.</blockquote>
 

@@ -1,3 +1,6 @@
+import { roleFor, permissions } from './management.mjs';
+import { managementAPI } from './management-api.mjs';
+import { sendManagedGuide } from './guide-content.mjs';
 import { validateInitData, secureEqual } from './auth.mjs';
 import { modules } from '../public/curriculum.js';
 import { cleanProgress } from '../public/lib.js';
@@ -36,33 +39,7 @@ async function sendMainMenu(env,chatId,admin=false){
 async function sendInstructionsMenu(env,chatId){
   await telegram(env,'sendMessage',{chat_id:chatId,text:'<b>Инструкция</b>\n\nПошаговая помощь по сервисам проекта.\nВыберите нужную тему.',parse_mode:'HTML',reply_markup:{inline_keyboard:[...instructionSections.map(section=>[{text:section.label,callback_data:section.callback}]),[{text:'← Главное меню',callback_data:'menu:main'}]]}});
 }
-const BUY_CRYPTO_URL='https://www.bestchange.net/visa-mastercard-rub-to-tether-trc20.html';
-const BUY_CRYPTO_GUIDE=`<b>Покупка криптовалюты</b>
-
-Как купить криптовалюту через <a href="${BUY_CRYPTO_URL}">BestChange</a>.
-
-<b>1. Подготовьте адрес кошелька</b>
-Выберите нужную монету и сеть, например USDT в сети TRC20. Скопируйте адрес для получения.
-
-<b>2. Выберите направление обмена</b>
-В разделе «Отдаёте» укажите свой банк или способ оплаты. В разделе «Получаете» — криптовалюту и сеть.
-
-<b>3. Выберите обменник</b>
-Сравните курс, минимальную сумму, отзывы и открытые претензии.
-
-<b>4. Создайте заявку</b>
-На сайте обменника укажите сумму и адрес кошелька. Проверьте комиссии и условия.
-
-<b>5. Оплатите заявку</b>
-Переведите деньги по указанным в заявке реквизитам. Сохраните чек и номер заявки.
-
-<b>6. Проверьте зачисление</b>
-Дождитесь поступления криптовалюты на кошелёк.
-
-<blockquote>Сеть в обменнике и кошельке должна совпадать.
-Никому не передавайте seed-фразу — секретные слова восстановления кошелька.</blockquote>
-
-Если возникнут вопросы, напишите в <a href="https://t.me/ArmadaCommunitySUPPORT">поддержку Armada Community</a>.`;
+import { BUY_CRYPTO_URL, BUY_CRYPTO_GUIDE } from './crypto-content.mjs';
 async function sendCryptoGuide(env,chatId){
   await telegram(env,'sendMessage',{chat_id:chatId,text:BUY_CRYPTO_GUIDE,parse_mode:'HTML',link_preview_options:{is_disabled:true},reply_markup:{inline_keyboard:[[{text:'Открыть BestChange',url:BUY_CRYPTO_URL}],[{text:'← К инструкциям',callback_data:'menu:instructions'}]]}});
 }
@@ -85,11 +62,10 @@ async function setting(env,key){return (await env.DB.prepare('SELECT value FROM 
 const adminNames=env=>[...new Set([env.ADMIN_USERNAME||'',...(env.ADDITIONAL_ADMIN_USERNAMES||'').split(',')].map(name=>name.trim().replace(/^@/,'').toLowerCase()).filter(Boolean))];
 const adminKey=name=>`admin_id:${name}`;
 async function isAdmin(env,user){
-  for(const name of adminNames(env))if(String(user.id)===await setting(env,adminKey(name)))return true;
-  return false;
+  return permissions(await roleFor(env,user)).publish;
 }
 async function claimAdmin(env,user){
-  if(await isAdmin(env,user))return true;
+  if(await roleFor(env,user))return true;
   // Initial enrollment is a deliberate maintenance operation, disabled in production.
   if(env.ALLOW_ADMIN_BOOTSTRAP!=='true')return false;
   const name=user.username?.toLowerCase();
@@ -166,6 +142,7 @@ async function botUpdate(update,env){
     await telegram(env,'answerCallbackQuery',{callback_query_id:callback.id});
     if(callback.data==='menu:main')await sendMainMenu(env,chat.id);
     else if(callback.data==='menu:instructions')await sendInstructionsMenu(env,chat.id);
+    else if(section&&await sendManagedGuide(env,chat.id,callback.data==='vpn:guide'?'guide:vpn':callback.data,telegram))return;
     else if(callback.data==='vpn:guide')await sendVpnGuide(env,chat.id,telegram);
     else if(callback.data==='guide:communication')await sendCommunicationGuide(env,chat.id,telegram);
     else if(callback.data==='guide:exchanges')await sendBybitGuide(env,chat.id,telegram);
@@ -182,6 +159,7 @@ async function botUpdate(update,env){
   const legacySection={'buy crypto':'guide:crypto','купить крипту':'guide:crypto','покупка крипты':'guide:crypto','банки: что важно знать!':'guide:banks'};
   const section=instructionSections.slice(1).find(item=>item.label.toLowerCase()===input||item.callback===legacySection[input]);
   if(section){
+    if(await sendManagedGuide(env,msg.chat.id,section.callback,telegram))return;
     if(section.callback==='guide:communication')await sendCommunicationGuide(env,msg.chat.id,telegram);
     else if(section.callback==='guide:exchanges')await sendBybitGuide(env,msg.chat.id,telegram);
     else if(section.callback==='guide:crypto')await sendCryptoGuide(env,msg.chat.id);
@@ -197,13 +175,14 @@ async function botUpdate(update,env){
   }
   if(['личный кабинет armada','личный кабинет'].includes(input)){await reply('<b>Личный кабинет</b>\n\nВойдите в свой аккаунт на сайте Armada Community.',{reply_markup:{inline_keyboard:[[{text:'Личный кабинет',url:'https://app.armadacommunity.com/ru/login'}]]}});return;}
   if(command==='/id'){await reply(`<b>Ваш Telegram ID</b>\n\n<code>${msg.from.id}</code>`);return;}
-  if(command==='/vpn'||input==='vpn'){await sendVpnGuide(env,msg.chat.id,telegram);return;}
+  if(command==='/vpn'||input==='vpn'){if(!await sendManagedGuide(env,msg.chat.id,'guide:vpn',telegram))await sendVpnGuide(env,msg.chat.id,telegram);return;}
   if(command==='/claimadmin'){
     await reply(await claimAdmin(env,msg.from)?'<b>Доступ администратора подключён</b>\n\nОткройте: Академия → Мой прогресс → Управление.\n\n<b>Команды</b>\n/admin — статистика\n/setchannel — ссылка на канал\n/setchat — ссылка на чат':'<b>Нет доступа</b>\n\nАккаунт не назначен администратором или доступ уже закреплён за другим аккаунтом.\n\nОбратитесь к администратору проекта.');return;
   }
   if(['/admin','/setchannel','/setchat'].includes(command)){
     if(!await isAdmin(env,msg.from)){await reply('<b>Нет доступа</b>\n\nЭтот раздел доступен администраторам проекта.');return;}
     if(command==='/admin'){const s=await stats(env);await reply(`<b>Академия · Статистика</b>\n\nУчастников: <b>${s.users}</b>\nПрочитано уроков: <b>${s.lessons}</b>\nПройдено тестов: <b>${s.quizzes}</b>\n\n<b>Ссылки сообщества</b>\n/setchannel https://t.me/… — канал\n/setchat https://t.me/… — чат\n\nУроки и мероприятия: Академия → Мой прогресс → Управление.`);return;}
+    if(!permissions(await roleFor(env,msg.from)).settings){await reply('Настройки ссылок доступны владельцу проекта.');return;}
     const url=telegramURL(args[0]);if(!url){await reply('<b>Проверьте ссылку</b>\n\nПосле команды укажите ссылку на канал или чат:\n<code>https://t.me/имя</code>\nили <code>https://t.me/+приглашение</code>');return;}
     await env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(command==='/setchannel'?'channel_url':'chat_url',url).run();await reply('<b>Ссылка сохранена</b>\n\nОна доступна в академии, в разделе «Сообщество».');return;
   }
@@ -251,7 +230,7 @@ export default {async scheduled(controller,env){await runEventReminders(env,tele
       if(!Number.isSafeInteger(Number(url.searchParams.get('offset')||0))||Number(url.searchParams.get('offset')||0)<0||!['','online','offline'].includes(url.searchParams.get('format')||''))return json({error:'Некорректный фильтр'},400,cors);
       return json(await listEvents(env,url),200,cors);
     }
-    if(!eventId&&!notificationId&&!['/api/me','/api/progress','/api/admin/claim','/api/admin/stats','/api/admin/learners','/api/admin/settings','/api/admin/events','/api/admin/content','/api/admin/media'].includes(url.pathname))return json({error:'Not found'},404,cors);
+    if(!url.pathname.startsWith('/api/admin/management/')&&!eventId&&!notificationId&&!['/api/me','/api/progress','/api/admin/claim','/api/admin/stats','/api/admin/learners','/api/admin/settings','/api/admin/events','/api/admin/content','/api/admin/media'].includes(url.pathname))return json({error:'Not found'},404,cors);
     let user;try{const auth=request.headers.get('Authorization')||'';if(!auth.startsWith('tma '))throw new Error();user=await validateInitData(auth.slice(4),env.BOT_TOKEN)}catch{return json({error:'Откройте приложение заново через Telegram'},401,cors)}
     if(!await withinLimit(env,'USER_LIMITER','user:'+user.id))return throttled(cors);
     if(url.pathname==='/api/admin/claim'){
@@ -260,13 +239,16 @@ export default {async scheduled(controller,env){await runEventReminders(env,tele
       await saveUser(env,user);return json({isAdmin:true},200,cors);
     }
     if(url.pathname.startsWith('/api/admin/')){
-      if(!await isAdmin(env,user))return json({error:'Forbidden'},403,cors);
+      const role=await roleFor(env,user);if(!role)return json({error:'Forbidden'},403,cors);
+      if(url.pathname.startsWith('/api/admin/management/')){try{return json(await managementAPI(request,env,user,role,telegram),200,cors)}catch(error){if(error.status)return json({error:error.message},error.status,cors);throw error}}
+      if(!['/api/admin/content','/api/admin/media'].includes(url.pathname)&&!permissions(role).publish)return json({error:'Недостаточно прав для этого действия.'},403,cors);
       if(['/api/admin/content','/api/admin/media'].includes(url.pathname)){
-        try{return json(await (url.pathname==='/api/admin/content'?editContent(request,env):uploadMedia(request,env)),200,cors)}catch(error){if(error.status)return json({error:error.message},error.status,cors);throw error}
+        try{return json(await (url.pathname==='/api/admin/content'?editContent(request,env,user,role):uploadMedia(request,env)),200,cors)}catch(error){if(error.status)return json({error:error.message},error.status,cors);throw error}
       }
       if(url.pathname==='/api/admin/settings'){
         if(request.method==='GET')return json({registrationUrl:await setting(env,'registration_url')||DEFAULT_REGISTRATION_URL},200,cors);
         if(request.method!=='PUT')return json({error:'Method not allowed'},405,cors);
+        if(!permissions(role).settings)return json({error:'Настройки доступны владельцу проекта.'},403,cors);
         const raw=await readJSON(request,5000);
         const registrationUrl=externalURL(raw?.registrationUrl);
         if(!registrationUrl)return json({error:'Укажите действующую ссылку https:// без логина и пароля.'},400,cors);
@@ -302,7 +284,8 @@ export default {async scheduled(controller,env){await runEventReminders(env,tele
     }
     if(url.pathname==='/api/me'&&request.method==='GET'){
       await saveUser(env,user);
-      return json({user,isAdmin:await claimAdmin(env,user),progress:await getProgress(env,user.id)},200,cors);
+      await claimAdmin(env,user);const role=await roleFor(env,user);
+      return json({user,isAdmin:!!role,role,permissions:permissions(role),progress:await getProgress(env,user.id)},200,cors);
     }
     if(url.pathname==='/api/progress'&&request.method==='PUT'){
       const raw=await readJSON(request,10000);

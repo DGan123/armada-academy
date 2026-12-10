@@ -1,6 +1,6 @@
 import { bankGuidePdf } from './banks-pdf.mjs';
 
-const caption=`<b>Банки: что важно знать</b>
+export const caption=`<b>Банки: что важно знать</b>
 
 Памятка по P2P-операциям и общению с банком.
 
