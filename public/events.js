@@ -4,7 +4,12 @@ import { externalURL, eventTime } from './community-data.js';
 export function eventCard(event){
   const past=Date.parse(event.startsAt)<Date.now();
   const url=externalURL(event.joinUrl);
-  return `<article class="event-card"><div class="event-badges"><span class="event-badge">${event.format==='online'?'Онлайн':'Офлайн'}</span>${past?'<span class="muted">Уже началось / прошло</span>':''}</div><h2>${esc(event.title)}</h2><p class="event-date">${esc(eventTime(event.startsAt))}</p>${event.location?`<p class="event-location">${esc(event.location)}</p>`:''}<p class="event-description">${esc(event.description)}</p>${url?`<a class="btn ${past?'secondary':''}" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${event.format==='online'?'Перейти к встрече':'Регистрация на мероприятие'}</a>`:''}</article>`;
+  return `<article class="event-card">${eventPhotoHTML(event)}<div class="event-badges"><span class="event-badge">${event.format==='online'?'Онлайн':'Офлайн'}</span>${past?'<span class="muted">Уже началось / прошло</span>':''}</div><h2>${esc(event.title)}</h2><p class="event-date">${esc(eventTime(event.startsAt))}</p>${event.location?`<p class="event-location">${esc(event.location)}</p>`:''}<p class="event-description">${esc(event.description)}</p>${url?`<a class="btn ${past?'secondary':''}" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${event.format==='online'?'Перейти к встрече':'Регистрация на мероприятие'}</a>`:''}</article>`;
+}
+
+export function eventPhotoHTML(event){
+  const photo=externalURL(event.photoUrl);
+  return photo?`<img class="event-photo" src="${esc(photo)}" alt="${esc(event.title?'Фото мероприятия «'+event.title+'»':'Фото мероприятия')}" loading="lazy" referrerpolicy="no-referrer">`:'';
 }
 
 export const eventsView=()=>'<div class="page-head"><div><h1>Мероприятия</h1><p>Онлайн-встречи и живое общение с Armada Community.</p></div></div><div id="events-panel"></div>';
