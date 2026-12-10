@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
+import { createHash,createHmac } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { validateInitData } from '../server/auth.mjs';
@@ -207,7 +207,7 @@ test('instructions submenu opens six sections, keeps unfinished guides honest an
     assert.equal(sections[0].callback_data,'vpn:guide');assert.equal(buttons.at(-1).callback_data,'menu:main');
     for(const input of ['Инструкция','инструкции','/instructions']){calls.length=0;await deliver(text(input));assert.deepEqual(calls.map(c=>c.body),[menu]);}
     calls.length=0;await deliver(callback('menu:instructions'));assert.deepEqual(calls.map(c=>c.method),['answerCallbackQuery','sendMessage']);assert.deepEqual(calls[1].body,menu);
-    for(const section of sections.slice(1)){
+    for(const section of sections.slice(1).filter(s=>s.callback_data!=='guide:communication')){
       calls.length=0;const update=callback(section.callback_data);assert.equal((await deliver(update)).status,200);
       assert.deepEqual(calls.map(c=>c.method),['answerCallbackQuery','sendMessage']);
       const guide=calls[1].body;assert.equal(guide.chat_id,51);assert.ok(guide.text.startsWith(section.text));assert.ok(guide.text.includes('Инструкция скоро появится.'));
@@ -222,6 +222,42 @@ test('instructions submenu opens six sections, keeps unfinished guides honest an
       for(const changes of [{from:{id:52}},{from:{id:0}},{message:{chat:{id:-100111,type:'supergroup'}}},{message:undefined}])await deliver(callback(data,changes));
     }
     await deliver(callback('guide:unknown'));assert.equal(calls.length,0);
+  }finally{globalThis.fetch=originalFetch;env.DB.close()}
+});
+
+test('communication guide sends the original Teams banner and caption together only in private chats',async()=>{
+  const env=environment(),originalFetch=globalThis.fetch,sent=[];
+  globalThis.fetch=async(url,options)=>{sent.push({method:url.split('/').at(-1),body:options.body instanceof FormData?options.body:JSON.parse(options.body),headers:options.headers});return Response.json({ok:true,result:{message_id:1}})};
+  const deliver=body=>worker.fetch(new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':env.WEBHOOK_SECRET},body:JSON.stringify(body)}),env);
+  const callback=(id,changes={})=>({update_id:id,callback_query:{id:'query-'+id,data:'guide:communication',from:{id:51},message:{chat:{id:51,type:'private'}},...changes}});
+  const message=(id,type='private')=>({update_id:id,message:{text:'Как общаться без VPN',from:{id:51},chat:{id:type==='private'?51:-100111,type}}});
+  try{
+    assert.equal((await deliver(callback(800))).status,200);
+    assert.deepEqual(sent.map(c=>c.method),['answerCallbackQuery','sendPhoto']);
+    assert.equal(sent[0].body.callback_query_id,'query-800');
+    const form=sent[1].body,caption=form.get('caption'),photo=form.get('photo');
+    assert.equal(form.get('chat_id'),'51');assert.equal(sent[1].headers,undefined);
+    assert.equal(form.get('parse_mode'),'HTML');assert.equal(photo.type,'image/png');assert.equal(photo.name,'teams.png');
+    assert.equal(createHash('sha256').update(Buffer.from(await photo.arrayBuffer())).digest('hex'),'0395d34a9132ac5a6c9eea4071dcdfdae00aa1339f90e02d0d56fe1b4acfdf54');
+    assert.ok(caption.length<=1024);
+    assert.equal(caption,`💚 <b>Регистрация и установка Teams</b>
+
+❗️ <b>Важно:</b> <i>все действия выполняйте с отключённым VPN. Если VPN включён — сначала отключите его.</i>
+
+1. <b>Создайте аккаунт Microsoft:</b>
+https://www.microsoft.com/ru-ru
+
+2. <b>Скачайте Microsoft Teams:</b>
+https://play.google.com/store/apps/details?id=com.microsoft.teams
+
+3. <b>Войдите в Teams под созданным аккаунтом.</b>`);
+    assert.deepEqual(JSON.parse(form.get('reply_markup')),{inline_keyboard:[[{text:'← К инструкциям',callback_data:'menu:instructions'}]]});
+    await deliver(callback(800));assert.equal(sent.length,2,'duplicate delivery does not send the guide twice');
+    await deliver(message(801));assert.equal(sent.length,3);assert.equal(sent[2].method,'sendPhoto');assert.equal(sent[2].body.get('caption'),caption);
+    for(const [id,type] of [[802,'group'],[803,'supergroup']])await deliver(message(id,type));
+    await deliver(callback(804,{from:{id:52}}));
+    await deliver(callback(805,{message:{chat:{id:-100111,type:'supergroup'}}}));
+    await deliver(callback(806,{message:undefined}));assert.equal(sent.length,3);
   }finally{globalThis.fetch=originalFetch;env.DB.close()}
 });
 
