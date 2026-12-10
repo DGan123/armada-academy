@@ -36,6 +36,36 @@ async function sendMainMenu(env,chatId,admin=false){
 async function sendInstructionsMenu(env,chatId){
   await telegram(env,'sendMessage',{chat_id:chatId,text:'<b>Инструкция</b>\n\nПошаговая помощь по сервисам проекта.\nВыберите нужную тему.',parse_mode:'HTML',reply_markup:{inline_keyboard:[...instructionSections.map(section=>[{text:section.label,callback_data:section.callback}]),[{text:'← Главное меню',callback_data:'menu:main'}]]}});
 }
+const BUY_CRYPTO_URL='https://www.bestchange.net/visa-mastercard-rub-to-tether-trc20.html';
+const BUY_CRYPTO_GUIDE=`<b>Покупка криптовалюты</b>
+
+Как купить криптовалюту через <a href="${BUY_CRYPTO_URL}">BestChange</a>.
+
+<b>1. Подготовьте адрес кошелька</b>
+Выберите нужную монету и сеть, например USDT в сети TRC20. Скопируйте адрес для получения.
+
+<b>2. Выберите направление обмена</b>
+В разделе «Отдаёте» укажите свой банк или способ оплаты. В разделе «Получаете» — криптовалюту и сеть.
+
+<b>3. Выберите обменник</b>
+Сравните курс, минимальную сумму, отзывы и открытые претензии.
+
+<b>4. Создайте заявку</b>
+На сайте обменника укажите сумму и адрес кошелька. Проверьте комиссии и условия.
+
+<b>5. Оплатите заявку</b>
+Переведите деньги по указанным в заявке реквизитам. Сохраните чек и номер заявки.
+
+<b>6. Проверьте зачисление</b>
+Дождитесь поступления криптовалюты на кошелёк.
+
+<blockquote>Сеть в обменнике и кошельке должна совпадать.
+Никому не передавайте seed-фразу — секретные слова восстановления кошелька.</blockquote>
+
+Если возникнут вопросы, напишите в <a href="https://t.me/ArmadaCommunitySUPPORT">поддержку Armada Community</a>.`;
+async function sendCryptoGuide(env,chatId){
+  await telegram(env,'sendMessage',{chat_id:chatId,text:BUY_CRYPTO_GUIDE,parse_mode:'HTML',link_preview_options:{is_disabled:true},reply_markup:{inline_keyboard:[[{text:'Открыть BestChange',url:BUY_CRYPTO_URL}],[{text:'← К инструкциям',callback_data:'menu:instructions'}]]}});
+}
 async function sendInstructionPlaceholder(env,chatId,section){
   await telegram(env,'sendMessage',{chat_id:chatId,text:'<b>'+section.label+'</b>\n\nМатериал готовится. Пока можно посмотреть другие инструкции.',parse_mode:'HTML',reply_markup:{inline_keyboard:[[{text:'← К инструкциям',callback_data:'menu:instructions'}]]}});
 }
@@ -139,6 +169,7 @@ async function botUpdate(update,env){
     else if(callback.data==='vpn:guide')await sendVpnGuide(env,chat.id,telegram);
     else if(callback.data==='guide:communication')await sendCommunicationGuide(env,chat.id,telegram);
     else if(callback.data==='guide:exchanges')await sendBybitGuide(env,chat.id,telegram);
+    else if(callback.data==='guide:crypto')await sendCryptoGuide(env,chat.id);
     else if(callback.data==='guide:banks')await sendBanksGuide(env,chat.id,telegram);
     else await sendInstructionPlaceholder(env,chat.id,section);
     return;
@@ -153,6 +184,7 @@ async function botUpdate(update,env){
   if(section){
     if(section.callback==='guide:communication')await sendCommunicationGuide(env,msg.chat.id,telegram);
     else if(section.callback==='guide:exchanges')await sendBybitGuide(env,msg.chat.id,telegram);
+    else if(section.callback==='guide:crypto')await sendCryptoGuide(env,msg.chat.id);
     else if(section.callback==='guide:banks')await sendBanksGuide(env,msg.chat.id,telegram);
     else await sendInstructionPlaceholder(env,msg.chat.id,section);
     return;
