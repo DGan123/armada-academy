@@ -207,7 +207,7 @@ test('instructions submenu opens six sections, keeps unfinished guides honest an
     assert.equal(sections[0].callback_data,'vpn:guide');assert.equal(buttons.at(-1).callback_data,'menu:main');
     for(const input of ['Инструкция','инструкции','/instructions']){calls.length=0;await deliver(text(input));assert.deepEqual(calls.map(c=>c.body),[menu]);}
     calls.length=0;await deliver(callback('menu:instructions'));assert.deepEqual(calls.map(c=>c.method),['answerCallbackQuery','sendMessage']);assert.deepEqual(calls[1].body,menu);
-    for(const section of sections.slice(1).filter(s=>!['guide:communication','guide:exchanges'].includes(s.callback_data))){
+    for(const section of sections.slice(1).filter(s=>!['guide:communication','guide:exchanges','guide:banks'].includes(s.callback_data))){
       calls.length=0;const update=callback(section.callback_data);assert.equal((await deliver(update)).status,200);
       assert.deepEqual(calls.map(c=>c.method),['answerCallbackQuery','sendMessage']);
       const guide=calls[1].body;assert.equal(guide.chat_id,51);assert.ok(guide.text.startsWith('<b>'+section.text+'</b>'));assert.ok(guide.text.includes('Материал готовится.'));
@@ -216,7 +216,6 @@ test('instructions submenu opens six sections, keeps unfinished guides honest an
       calls.length=0;await deliver(text(section.text));assert.deepEqual(calls.map(c=>c.body),[guide]);
     }
     for(const legacy of ['Buy Crypto','💳 Купить крипту',' buy CRYPTO ','Покупка крипты']){calls.length=0;await deliver(text(legacy));assert.equal(calls.length,1);assert.ok(calls[0].body.text.startsWith('<b>Покупка криптовалюты</b>'));assert.ok(calls[0].body.text.includes('Материал готовится.'));}
-    calls.length=0;await deliver(text('Банки: что важно знать!'));assert.ok(calls[0].body.text.startsWith('<b>Банки: что важно знать</b>'));
     calls.length=0;await deliver(callback('menu:main'));assert.deepEqual(calls.map(c=>c.method),['answerCallbackQuery','sendMessage','sendMessage']);assert.equal(calls.at(-1).body.reply_markup.keyboard.flat().length,5);
     calls.length=0;
     for(const data of ['menu:instructions','menu:main',...sections.map(s=>s.callback_data)]){
@@ -286,6 +285,36 @@ test('exchanges guide sends the original Bybit banner and full formatted instruc
     await deliver(callback(904,{from:{id:52}}));
     await deliver(callback(905,{message:{chat:{id:-100111,type:'supergroup'}}}));
     await deliver(callback(906,{message:undefined}));assert.equal(sent.length,3);
+  }finally{globalThis.fetch=originalFetch;env.DB.close()}
+});
+
+test('banks instruction delivers the exact original PDF once, with private routing and back navigation',async()=>{
+  const env=environment(),originalFetch=globalThis.fetch,sent=[];
+  globalThis.fetch=async(url,options)=>{sent.push({method:url.split('/').at(-1),body:options.body instanceof FormData?options.body:JSON.parse(options.body),headers:options.headers});return Response.json({ok:true,result:{message_id:1}})};
+  const deliver=body=>worker.fetch(new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':env.WEBHOOK_SECRET},body:JSON.stringify(body)}),env);
+  const callback=(id,changes={})=>({update_id:id,callback_query:{id:'query-'+id,data:'guide:banks',from:{id:51},message:{chat:{id:51,type:'private'}},...changes}});
+  const message=(id,text='Банки: что важно знать',type='private')=>({update_id:id,message:{text,from:{id:51},chat:{id:type==='private'?51:-100111,type}}});
+  try{
+    assert.equal((await deliver(callback(950))).status,200);
+    assert.deepEqual(sent.map(c=>c.method),['answerCallbackQuery','sendDocument']);
+    assert.equal(sent[0].body.callback_query_id,'query-950');
+    const form=sent[1].body,document=form.get('document'),caption=form.get('caption');
+    assert.equal(form.get('chat_id'),'51');assert.equal(sent[1].headers,undefined);
+    assert.equal(form.get('parse_mode'),'HTML');assert.equal(document.type,'application/pdf');
+    assert.equal(document.name,'P2P_bank_blocking_guide.pdf');assert.equal(document.size,149278);
+    const bytes=Buffer.from(await document.arrayBuffer());
+    assert.equal(bytes.subarray(0,5).toString(),'%PDF-');
+    assert.equal(createHash('sha256').update(bytes).digest('hex'),'73abac38cd1831f9c590dc5c74885ed108c00aadeea0e0c85f0211ad4e2d7fc4');
+    assert.ok(caption.includes('<b>Банки: что важно знать</b>'));assert.ok(caption.length<=1024);
+    assert.deepEqual(JSON.parse(form.get('reply_markup')),{inline_keyboard:[[{text:'← К инструкциям',callback_data:'menu:instructions'}]]});
+    await deliver(callback(950));assert.equal(sent.length,2,'a repeated update must not resend the file');
+    await deliver(message(951));await deliver(message(952,'Банки: что важно знать!'));
+    assert.deepEqual(sent.slice(2).map(c=>c.method),['sendDocument','sendDocument']);
+    for(const call of sent.slice(2))assert.equal(call.body.get('caption'),caption);
+    for(const [id,type] of [[953,'group'],[954,'supergroup']])await deliver(message(id,undefined,type));
+    await deliver(callback(955,{from:{id:52}}));
+    await deliver(callback(956,{message:{chat:{id:-100111,type:'supergroup'}}}));
+    await deliver(callback(957,{message:undefined}));assert.equal(sent.length,4);
   }finally{globalThis.fetch=originalFetch;env.DB.close()}
 });
 
