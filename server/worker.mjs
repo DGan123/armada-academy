@@ -285,7 +285,8 @@ export default {async scheduled(controller,env){await runEventReminders(env,tele
         if(request.method!==(eventId?'PUT':'POST'))return json({error:'Method not allowed'},405,cors);
         const raw=await readJSON(request,32000);
         try{validateEvent(raw)}catch(error){return json({error:error.message},400,cors)}
-        const event=await saveEvent(env,raw,eventId);
+        let event;
+        try{event=await saveEvent(env,raw,eventId)}catch(error){if(error.status===409)return json({error:error.message},409,cors);throw error}
         return event?json({event},eventId?200:201,cors):json({error:'Мероприятие не найдено'},404,cors);
       }
       if(request.method!=='GET')return json({error:'Method not allowed'},405,cors);

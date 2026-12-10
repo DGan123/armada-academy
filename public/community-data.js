@@ -39,13 +39,13 @@ export function validateReminderTexts(raw={}){
 
 // Shared by the preview and Telegram. Authored content always remains literal.
 export function notificationMessageParts(event,kind,minutes,texts={}){
-  const heading=kind==='announcement'?'Онлайн-мероприятие · Armada Community':minutes===0?'Мы в эфире':`Начинаем через ${minutes} мин.`;
+  const heading=kind==='announcement'?(event.format==='offline'?'Офлайн-мероприятие':'Онлайн-мероприятие')+' · Armada Community':minutes===0?(event.format==='offline'?'Мероприятие начинается':'Мы в эфире'):`Начинаем через ${minutes} мин.`;
   const custom=kind==='reminder'?texts[String(minutes)]:'';
   const body=custom||event.description||'';
   const limit=externalURL(event.photoUrl)?4000:2800;
   const description=body.slice(0,limit).replace(/[\uD800-\uDBFF]$/,'');
   const date=Number.isFinite(Date.parse(event.startsAt))?eventTime(event.startsAt):'Дата и время мероприятия';
-  return [heading,event.title||'Название мероприятия','Начало: '+date,...(description?[description+(body.length>limit?'…':'')]:[])];
+  return [heading,event.title||'Название мероприятия','Начало: '+date,...(event.format==='offline'&&event.location?['Место: '+event.location]:[]),...(description?[description+(body.length>limit?'…':'')]:[])];
 }
 
 export const notificationMessageText=(event,kind,minutes,texts={})=>notificationMessageParts(event,kind,minutes,texts).join('\n\n');
