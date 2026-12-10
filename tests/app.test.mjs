@@ -288,7 +288,7 @@ test('exchanges guide sends the original Bybit banner and full formatted instruc
   }finally{globalThis.fetch=originalFetch;env.DB.close()}
 });
 
-test('banks instruction delivers the exact original PDF once, with private routing and back navigation',async()=>{
+test('banks instruction delivers the reviewed PDF once, with private routing and back navigation',async()=>{
   const env=environment(),originalFetch=globalThis.fetch,sent=[];
   globalThis.fetch=async(url,options)=>{sent.push({method:url.split('/').at(-1),body:options.body instanceof FormData?options.body:JSON.parse(options.body),headers:options.headers});return Response.json({ok:true,result:{message_id:1}})};
   const deliver=body=>worker.fetch(new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':env.WEBHOOK_SECRET},body:JSON.stringify(body)}),env);
@@ -301,10 +301,10 @@ test('banks instruction delivers the exact original PDF once, with private routi
     const form=sent[1].body,document=form.get('document'),caption=form.get('caption');
     assert.equal(form.get('chat_id'),'51');assert.equal(sent[1].headers,undefined);
     assert.equal(form.get('parse_mode'),'HTML');assert.equal(document.type,'application/pdf');
-    assert.equal(document.name,'P2P_bank_blocking_guide.pdf');assert.equal(document.size,149278);
+    assert.equal(document.name,'P2P_bank_blocking_guide.pdf');assert.equal(document.size,153250);
     const bytes=Buffer.from(await document.arrayBuffer());
     assert.equal(bytes.subarray(0,5).toString(),'%PDF-');
-    assert.equal(createHash('sha256').update(bytes).digest('hex'),'73abac38cd1831f9c590dc5c74885ed108c00aadeea0e0c85f0211ad4e2d7fc4');
+    assert.equal(createHash('sha256').update(bytes).digest('hex'),'860a803bf8676e9f591abd4ed2a089a5a9893732d70eae06c7a770b76f8a4659');
     assert.ok(caption.includes('<b>Банки: что важно знать</b>'));assert.ok(caption.length<=1024);
     assert.deepEqual(JSON.parse(form.get('reply_markup')),{inline_keyboard:[[{text:'← К инструкциям',callback_data:'menu:instructions'}]]});
     await deliver(callback(950));assert.equal(sent.length,2,'a repeated update must not resend the file');
