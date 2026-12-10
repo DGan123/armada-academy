@@ -174,7 +174,7 @@ test('private main menu has five sections and preserves academy, account, suppor
   try{
     await deliver('/start');assert.equal(sent.length,2);
     const start=structuredClone(sent),buttons=start[0].reply_markup.inline_keyboard.flat();
-    const labels=['🎓 Академия','👤 Личный кабинет','📖 Инструкция','🏠 Главное меню','💬 Поддержка'];
+    const labels=['Академия','Личный кабинет','Инструкция','Главное меню','Поддержка'];
     assert.deepEqual(buttons.map(b=>b.text),labels);
     assert.deepEqual(start[1].reply_markup.keyboard.flat().map(b=>b.text),labels);
     assert.equal(start[1].reply_markup.is_persistent,true);assert.equal(start[1].reply_markup.one_time_keyboard,false);
@@ -203,19 +203,20 @@ test('instructions submenu opens six sections, keeps unfinished guides honest an
   try{
     await deliver(text('📖 Инструкция'));assert.equal(calls.length,1);
     const menu=calls[0].body,buttons=menu.reply_markup.inline_keyboard.flat(),sections=buttons.slice(0,6);
-    assert.deepEqual(sections.map(b=>b.text),['🌐 VPN','Биржи и кошельки','Покупка крипты','Банки: что важно знать!','Как общаться без VPN','Навигация по проекту']);
+    assert.deepEqual(sections.map(b=>b.text),['VPN','Биржи и кошельки','Покупка криптовалюты','Банки: что важно знать','Как общаться без VPN','Навигация по проекту']);
     assert.equal(sections[0].callback_data,'vpn:guide');assert.equal(buttons.at(-1).callback_data,'menu:main');
     for(const input of ['Инструкция','инструкции','/instructions']){calls.length=0;await deliver(text(input));assert.deepEqual(calls.map(c=>c.body),[menu]);}
     calls.length=0;await deliver(callback('menu:instructions'));assert.deepEqual(calls.map(c=>c.method),['answerCallbackQuery','sendMessage']);assert.deepEqual(calls[1].body,menu);
     for(const section of sections.slice(1).filter(s=>!['guide:communication','guide:exchanges'].includes(s.callback_data))){
       calls.length=0;const update=callback(section.callback_data);assert.equal((await deliver(update)).status,200);
       assert.deepEqual(calls.map(c=>c.method),['answerCallbackQuery','sendMessage']);
-      const guide=calls[1].body;assert.equal(guide.chat_id,51);assert.ok(guide.text.startsWith(section.text));assert.ok(guide.text.includes('Инструкция скоро появится.'));
+      const guide=calls[1].body;assert.equal(guide.chat_id,51);assert.ok(guide.text.startsWith('<b>'+section.text+'</b>'));assert.ok(guide.text.includes('Материал готовится.'));
       assert.deepEqual(guide.reply_markup.inline_keyboard,[[{text:'← К инструкциям',callback_data:'menu:instructions'}]]);
       assert.ok(!JSON.stringify(guide).includes('bestchange'));
       calls.length=0;await deliver(text(section.text));assert.deepEqual(calls.map(c=>c.body),[guide]);
     }
-    for(const legacy of ['Buy Crypto','💳 Купить крипту',' buy CRYPTO ']){calls.length=0;await deliver(text(legacy));assert.equal(calls.length,1);assert.ok(calls[0].body.text.startsWith('Покупка крипты'));assert.ok(calls[0].body.text.includes('скоро появится'));}
+    for(const legacy of ['Buy Crypto','💳 Купить крипту',' buy CRYPTO ','Покупка крипты']){calls.length=0;await deliver(text(legacy));assert.equal(calls.length,1);assert.ok(calls[0].body.text.startsWith('<b>Покупка криптовалюты</b>'));assert.ok(calls[0].body.text.includes('Материал готовится.'));}
+    calls.length=0;await deliver(text('Банки: что важно знать!'));assert.ok(calls[0].body.text.startsWith('<b>Банки: что важно знать</b>'));
     calls.length=0;await deliver(callback('menu:main'));assert.deepEqual(calls.map(c=>c.method),['answerCallbackQuery','sendMessage','sendMessage']);assert.equal(calls.at(-1).body.reply_markup.keyboard.flat().length,5);
     calls.length=0;
     for(const data of ['menu:instructions','menu:main',...sections.map(s=>s.callback_data)]){
@@ -240,17 +241,18 @@ test('communication guide sends the original Teams banner and caption together o
     assert.equal(form.get('parse_mode'),'HTML');assert.equal(photo.type,'image/png');assert.equal(photo.name,'teams.png');
     assert.equal(createHash('sha256').update(Buffer.from(await photo.arrayBuffer())).digest('hex'),'0395d34a9132ac5a6c9eea4071dcdfdae00aa1339f90e02d0d56fe1b4acfdf54');
     assert.ok(caption.length<=1024);
-    assert.equal(caption,`💚 <b>Регистрация и установка Teams</b>
+    assert.equal(caption,`<b>Как общаться без VPN · Microsoft Teams</b>
 
-❗️ <b>Важно:</b> <i>все действия выполняйте с отключённым VPN. Если VPN включён — сначала отключите его.</i>
+<blockquote>Перед началом отключите VPN. Регистрацию, установку и вход выполняйте без него.</blockquote>
 
-1. <b>Создайте аккаунт Microsoft:</b>
-https://www.microsoft.com/ru-ru
+<b>1. Создайте аккаунт Microsoft</b>
+<a href="https://www.microsoft.com/ru-ru">Перейти на сайт Microsoft</a>
 
-2. <b>Скачайте Microsoft Teams:</b>
-https://play.google.com/store/apps/details?id=com.microsoft.teams
+<b>2. Установите Teams</b>
+<a href="https://play.google.com/store/apps/details?id=com.microsoft.teams">Скачать Teams для Android</a>
 
-3. <b>Войдите в Teams под созданным аккаунтом.</b>`);
+<b>3. Войдите в приложение</b>
+Используйте созданный аккаунт Microsoft.`);
     assert.deepEqual(JSON.parse(form.get('reply_markup')),{inline_keyboard:[[{text:'← К инструкциям',callback_data:'menu:instructions'}]]});
     await deliver(callback(800));assert.equal(sent.length,2,'duplicate delivery does not send the guide twice');
     await deliver(message(801));assert.equal(sent.length,3);assert.equal(sent[2].method,'sendPhoto');assert.equal(sent[2].body.get('caption'),caption);
@@ -296,7 +298,7 @@ test('VPN button sends original photo album and formatted guide only for private
   const deliver=(body,secret=env.WEBHOOK_SECRET)=>worker.fetch(new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':secret},body:JSON.stringify(body)}),env);
   try{
     await deliver(message(501,'Инструкция')); 
-    assert.ok(sent[0].body.reply_markup.inline_keyboard.flat().some(b=>b.text==='🌐 VPN'&&b.callback_data==='vpn:guide'));
+    assert.ok(sent[0].body.reply_markup.inline_keyboard.flat().some(b=>b.text==='VPN'&&b.callback_data==='vpn:guide'));
     sent.length=0;
     assert.equal((await deliver(callback(502),'wrong-secret')).status,401);assert.equal(sent.length,0);
     await deliver(callback(502));
@@ -320,7 +322,7 @@ test('VPN button sends original photo album and formatted guide only for private
     const beforeGroup=sent.length;await deliver({update_id:509,message:{text:'VPN',from:{id:51},chat:{id:51,type:'group'}}});assert.equal(sent.length,beforeGroup);
     const beforeEmoji=sent.length;await deliver(message(510,'🌐 VPN'));assert.deepEqual(sent.slice(beforeEmoji).map(x=>x.method),['sendMediaGroup','sendMessage']);assert.deepEqual(sent.at(-1).body,guide);
     delete env.VPN_CONFIG_URL;await deliver(message(507,'/vpn'));
-    assert.equal(sent.at(-1).method,'sendMessage');assert.ok(sent.at(-1).body.text.includes('скоро появится'));
+    assert.equal(sent.at(-1).method,'sendMessage');assert.ok(sent.at(-1).body.text.includes('VPN пока недоступен'));
     const config=await (await worker.fetch(new Request('https://worker.example/api/config'),env)).json();assert.ok(!JSON.stringify(config).includes('test-only-config'));
   }finally{globalThis.fetch=originalFetch;env.DB.close()}
 });
@@ -600,8 +602,9 @@ test('group connection accepts only pinned admins in groups and cannot be overwr
   }finally{globalThis.fetch=fetchBefore;env.DB.close()}
 });
 test('event messages preserve literal text and remain below Telegram size limit',()=>{
-  const event={title:'<script>Test</script>',description:'😀'.repeat(2000),startsAt:'2030-01-01T12:00:00Z',joinUrl:'https://example.com'};
+  const event={title:'😀 <script>Test</script>',description:'😀'.repeat(2000),startsAt:'2030-01-01T12:00:00Z',joinUrl:'https://example.com'};
   const msg=eventMessage(event,'announcement',0);assert.equal(msg.parse_mode,undefined);assert.ok(msg.text.length<4096);assert.match(msg.text,/<script>Test<\/script>/);
+  assert.deepEqual(msg.entities.map(e=>({type:e.type,value:msg.text.slice(e.offset,e.offset+e.length)})),[{type:'bold',value:'Онлайн-мероприятие · Armada Community'},{type:'bold',value:event.title},{type:'blockquote',value:'Начало: 1 января 2030 г. в 15:00 МСК'}]);
 });
 
 test('reminders use independently editable text per interval including custom and live',async()=>{
