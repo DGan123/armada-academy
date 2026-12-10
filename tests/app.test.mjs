@@ -166,51 +166,62 @@ test('webhook requires secret, admin claim pins numeric id, unknown accounts can
   }finally{globalThis.fetch=originalFetch;env.DB.close()}
 });
 
-test('persistent MENU button repeats start options and stays available after use',async()=>{
+test('private main menu has five sections and preserves academy, account, support and admin launch',async()=>{
   const env=environment(),originalFetch=globalThis.fetch,sent=[];
   globalThis.fetch=async(url,options)=>{sent.push(JSON.parse(options.body));return Response.json({ok:true,result:{message_id:1}})};
-  const deliver=(id,text,type='private')=>worker.fetch(new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':env.WEBHOOK_SECRET},body:JSON.stringify({update_id:id,message:{text,from:{id:51},chat:{id:51,type}}})}),env);
+  let id=400;
+  const deliver=(text,type='private')=>worker.fetch(new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':env.WEBHOOK_SECRET},body:JSON.stringify({update_id:id++,message:{text,from:{id:51},chat:{id:51,type}}})}),env);
   try{
-    await deliver(401,'/start');
-    assert.equal(sent.length,2);
-    const start=structuredClone(sent);
-    const supportLabel='💬 Поддержка';
-    assert.deepEqual(start[0].reply_markup.inline_keyboard.flat().map(b=>b.text),['🎓 Открыть академию','👤 Личный кабинет','🌐 VPN','💳 Купить крипту',supportLabel]);
-    assert.deepEqual(start[1].reply_markup,{keyboard:[[{text:'🎓 Академия'},{text:'👤 Личный кабинет'}],[{text:'🌐 VPN'},{text:supportLabel}],[{text:'💳 Купить крипту'},{text:'🏠 Главное меню'}]],resize_keyboard:true,is_persistent:true,one_time_keyboard:false});
-    const cryptoButton={text:'💳 Купить крипту',url:'https://www.bestchange.net/visa-mastercard-rub-to-tether-trc20.html'};
-    assert.deepEqual(start[0].reply_markup.inline_keyboard.flat().find(b=>b.text==='💳 Купить крипту'),cryptoButton);
-    sent.length=0;await deliver(417,'Buy Crypto');assert.equal(sent.length,1);assert.equal(sent[0].chat_id,51);assert.ok(sent[0].text.includes(cryptoButton.url));assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[cryptoButton]]);
-    const cryptoGuide=sent[0];
-    assert.equal(cryptoGuide.parse_mode,'HTML');assert.equal(cryptoGuide.link_preview_options.is_disabled,true);
-    assert.deepEqual([...cryptoGuide.text.matchAll(/^([1-6])\. /gm)].map(m=>Number(m[1])),[1,2,3,4,5,6]);
-    assert.ok(cryptoGuide.text.includes('USDT в сети TRC20'));
-    assert.ok(cryptoGuide.text.includes('Никому не передавайте seed-фразу'));
-    assert.ok(cryptoGuide.text.includes('href="'+cryptoButton.url+'"'));
-    assert.ok(cryptoGuide.text.includes('href="https://t.me/ArmadaCommunitySUPPORT"'));
-    assert.ok(cryptoGuide.text.length<4096);
-    sent.length=0;await deliver(427,'💳 Купить крипту');assert.deepEqual(sent,[cryptoGuide]);
-    sent.length=0;await deliver(418,' buy CRYPTO ');assert.equal(sent.length,1);assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[cryptoButton]]);
-    sent.length=0;await deliver(419,'Buy Crypto','group');assert.equal(sent.length,0);
-    sent.length=0;await deliver(413,'Открыть академию');assert.equal(sent.length,1);assert.equal(sent[0].chat_id,51);assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[start[0].reply_markup.inline_keyboard[0][0]]]);
-    sent.length=0;await deliver(414,'Личный кабинет Armada');assert.equal(sent.length,1);assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[{text:'👤 Личный кабинет',url:'https://app.armadacommunity.com/ru/login'}]]);
-    sent.length=0;await deliver(415,'Открыть академию','group');await deliver(416,'Личный кабинет Armada','group');assert.equal(sent.length,0);
-    const supportButton=start[0].reply_markup.inline_keyboard.at(-1)[0],supportURL=new URL(supportButton.url);
-    assert.equal(supportURL.origin+supportURL.pathname,'https://t.me/ArmadaCommunitySUPPORT');
-    assert.equal(supportURL.searchParams.get('text'),'Здравствуйте! У меня вопрос по Armada Community. Помогите, пожалуйста.');
-    sent.length=0;await deliver(407,supportLabel);assert.equal(sent.length,1);assert.equal(sent[0].chat_id,51);assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[supportButton]]);
-    sent.length=0;await deliver(408,'Нужна Помощь');assert.equal(sent.length,1);assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[supportButton]]);
-    sent.length=0;await deliver(409,'Главное меню');assert.deepEqual(sent,start);
-    sent.length=0;await deliver(410,' главное МЕНЮ ');assert.deepEqual(sent,start);
-    sent.length=0;await deliver(411,supportLabel,'group');assert.equal(sent.length,0);
-    sent.length=0;await deliver(402,'МЕНЮ');assert.deepEqual(sent,start);
-    sent.length=0;await deliver(403,' меню ');assert.deepEqual(sent,start);
-    sent.length=0;await deliver(404,'МЕНЮ','group');assert.equal(sent.length,0);
-    await deliver(405,'МЕНЮ другое');assert.equal(sent.length,0);
-    await deliver(412,'Главное меню другое');assert.equal(sent.length,0);
-    for(const [id,label,button] of [[420,'🎓 Академия',start[0].reply_markup.inline_keyboard[0][0]],[421,'👤 Личный кабинет',start[0].reply_markup.inline_keyboard[1][0]],[422,'💳 Купить крипту',cryptoButton],[423,'Есть вопросы или нужна помощь?',supportButton],[424,'💬 Поддержка',supportButton]]){sent.length=0;await deliver(id,label);assert.equal(sent.length,1);assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[button]]);}
-    sent.length=0;await deliver(425,'🏠 Главное меню');assert.deepEqual(sent,start);
-    sent.length=0;await deliver(426,'💳 Купить крипту','group');assert.equal(sent.length,0);
-    await deliver(406,'/start admin');assert.ok(sent[0].reply_markup.inline_keyboard[0][0].web_app.url.endsWith('#/admin'));
+    await deliver('/start');assert.equal(sent.length,2);
+    const start=structuredClone(sent),buttons=start[0].reply_markup.inline_keyboard.flat();
+    const labels=['🎓 Академия','👤 Личный кабинет','📖 Инструкция','🏠 Главное меню','💬 Поддержка'];
+    assert.deepEqual(buttons.map(b=>b.text),labels);
+    assert.deepEqual(start[1].reply_markup.keyboard.flat().map(b=>b.text),labels);
+    assert.equal(start[1].reply_markup.is_persistent,true);assert.equal(start[1].reply_markup.one_time_keyboard,false);
+    assert.equal(buttons[0].web_app.url,env.APP_URL);
+    assert.equal(buttons[1].url,'https://app.armadacommunity.com/ru/login');
+    assert.equal(buttons[2].callback_data,'menu:instructions');assert.equal(buttons[3].callback_data,'menu:main');
+    const support=new URL(buttons[4].url);assert.equal(support.origin+support.pathname,'https://t.me/ArmadaCommunitySUPPORT');
+    assert.equal(support.searchParams.get('text'),'Здравствуйте! У меня вопрос по Armada Community. Помогите, пожалуйста.');
+    for(const [text,button] of [['Академия',buttons[0]],['🎓 Академия',buttons[0]],['Открыть академию',buttons[0]],['Личный кабинет Armada',buttons[1]],['👤 Личный кабинет',buttons[1]],['💬 Поддержка',buttons[4]],['Нужна Помощь',buttons[4]],['Есть вопросы или нужна помощь?',buttons[4]]]){
+      sent.length=0;await deliver(text);assert.equal(sent.length,1);assert.deepEqual(sent[0].reply_markup.inline_keyboard,[[button]]);
+    }
+    for(const text of ['Главное меню',' главное МЕНЮ ','🏠 Главное меню','МЕНЮ','/learn','/help']){sent.length=0;await deliver(text);assert.deepEqual(sent,start);}
+    sent.length=0;await deliver('МЕНЮ другое');await deliver('Главное меню другое');assert.equal(sent.length,0);
+    for(const text of [...labels,'Инструкции','Buy Crypto']){await deliver(text,'group');assert.equal(sent.length,0);}
+    await deliver('/start admin');assert.ok(sent[0].reply_markup.inline_keyboard[0][0].web_app.url.endsWith('#/admin'));
+  }finally{globalThis.fetch=originalFetch;env.DB.close()}
+});
+
+test('instructions submenu opens six sections, keeps unfinished guides honest and validates private callbacks',async()=>{
+  const env=environment(),originalFetch=globalThis.fetch,calls=[];
+  globalThis.fetch=async(url,options)=>{calls.push({method:url.split('/').at(-1),body:JSON.parse(options.body)});return Response.json({ok:true,result:{message_id:1}})};
+  let id=700;
+  const deliver=body=>worker.fetch(new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':env.WEBHOOK_SECRET},body:JSON.stringify({update_id:id++,...body})}),env);
+  const text=value=>({message:{text:value,from:{id:51},chat:{id:51,type:'private'}}});
+  const callback=(data,changes={})=>({callback_query:{id:'query-'+id,data,from:{id:51},message:{chat:{id:51,type:'private'}},...changes}});
+  try{
+    await deliver(text('📖 Инструкция'));assert.equal(calls.length,1);
+    const menu=calls[0].body,buttons=menu.reply_markup.inline_keyboard.flat(),sections=buttons.slice(0,6);
+    assert.deepEqual(sections.map(b=>b.text),['🌐 VPN','Биржи и кошельки','Покупка крипты','Банки: что важно знать!','Как общаться без VPN','Навигация по проекту']);
+    assert.equal(sections[0].callback_data,'vpn:guide');assert.equal(buttons.at(-1).callback_data,'menu:main');
+    for(const input of ['Инструкция','инструкции','/instructions']){calls.length=0;await deliver(text(input));assert.deepEqual(calls.map(c=>c.body),[menu]);}
+    calls.length=0;await deliver(callback('menu:instructions'));assert.deepEqual(calls.map(c=>c.method),['answerCallbackQuery','sendMessage']);assert.deepEqual(calls[1].body,menu);
+    for(const section of sections.slice(1)){
+      calls.length=0;const update=callback(section.callback_data);assert.equal((await deliver(update)).status,200);
+      assert.deepEqual(calls.map(c=>c.method),['answerCallbackQuery','sendMessage']);
+      const guide=calls[1].body;assert.equal(guide.chat_id,51);assert.ok(guide.text.startsWith(section.text));assert.ok(guide.text.includes('Инструкция скоро появится.'));
+      assert.deepEqual(guide.reply_markup.inline_keyboard,[[{text:'← К инструкциям',callback_data:'menu:instructions'}]]);
+      assert.ok(!JSON.stringify(guide).includes('bestchange'));
+      calls.length=0;await deliver(text(section.text));assert.deepEqual(calls.map(c=>c.body),[guide]);
+    }
+    for(const legacy of ['Buy Crypto','💳 Купить крипту',' buy CRYPTO ']){calls.length=0;await deliver(text(legacy));assert.equal(calls.length,1);assert.ok(calls[0].body.text.startsWith('Покупка крипты'));assert.ok(calls[0].body.text.includes('скоро появится'));}
+    calls.length=0;await deliver(callback('menu:main'));assert.deepEqual(calls.map(c=>c.method),['answerCallbackQuery','sendMessage','sendMessage']);assert.equal(calls.at(-1).body.reply_markup.keyboard.flat().length,5);
+    calls.length=0;
+    for(const data of ['menu:instructions','menu:main',...sections.map(s=>s.callback_data)]){
+      for(const changes of [{from:{id:52}},{from:{id:0}},{message:{chat:{id:-100111,type:'supergroup'}}},{message:undefined}])await deliver(callback(data,changes));
+    }
+    await deliver(callback('guide:unknown'));assert.equal(calls.length,0);
   }finally{globalThis.fetch=originalFetch;env.DB.close()}
 });
 
@@ -222,7 +233,7 @@ test('VPN button sends original photo album and formatted guide only for private
   const callback=(id,changes={})=>({update_id:id,callback_query:{id:'query-'+id,data:'vpn:guide',from:{id:51},message:{chat:{id:51,type:'private'}},...changes}});
   const deliver=(body,secret=env.WEBHOOK_SECRET)=>worker.fetch(new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':secret},body:JSON.stringify(body)}),env);
   try{
-    await deliver(message(501,'/start'));
+    await deliver(message(501,'Инструкция')); 
     assert.ok(sent[0].body.reply_markup.inline_keyboard.flat().some(b=>b.text==='🌐 VPN'&&b.callback_data==='vpn:guide'));
     sent.length=0;
     assert.equal((await deliver(callback(502),'wrong-secret')).status,401);assert.equal(sent.length,0);
