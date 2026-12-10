@@ -207,7 +207,7 @@ test('instructions submenu opens six sections, keeps unfinished guides honest an
     assert.equal(sections[0].callback_data,'vpn:guide');assert.equal(buttons.at(-1).callback_data,'menu:main');
     for(const input of ['Инструкция','инструкции','/instructions']){calls.length=0;await deliver(text(input));assert.deepEqual(calls.map(c=>c.body),[menu]);}
     calls.length=0;await deliver(callback('menu:instructions'));assert.deepEqual(calls.map(c=>c.method),['answerCallbackQuery','sendMessage']);assert.deepEqual(calls[1].body,menu);
-    for(const section of sections.slice(1).filter(s=>s.callback_data!=='guide:communication')){
+    for(const section of sections.slice(1).filter(s=>!['guide:communication','guide:exchanges'].includes(s.callback_data))){
       calls.length=0;const update=callback(section.callback_data);assert.equal((await deliver(update)).status,200);
       assert.deepEqual(calls.map(c=>c.method),['answerCallbackQuery','sendMessage']);
       const guide=calls[1].body;assert.equal(guide.chat_id,51);assert.ok(guide.text.startsWith(section.text));assert.ok(guide.text.includes('Инструкция скоро появится.'));
@@ -258,6 +258,32 @@ https://play.google.com/store/apps/details?id=com.microsoft.teams
     await deliver(callback(804,{from:{id:52}}));
     await deliver(callback(805,{message:{chat:{id:-100111,type:'supergroup'}}}));
     await deliver(callback(806,{message:undefined}));assert.equal(sent.length,3);
+  }finally{globalThis.fetch=originalFetch;env.DB.close()}
+});
+
+test('exchanges guide sends the original Bybit banner and full formatted instructions in one private message',async()=>{
+  const env=environment(),originalFetch=globalThis.fetch,sent=[];
+  globalThis.fetch=async(url,options)=>{sent.push({method:url.split('/').at(-1),body:options.body instanceof FormData?options.body:JSON.parse(options.body),headers:options.headers});return Response.json({ok:true,result:{message_id:1}})};
+  const deliver=body=>worker.fetch(new Request('https://worker.example/telegram/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':env.WEBHOOK_SECRET},body:JSON.stringify(body)}),env);
+  const callback=(id,changes={})=>({update_id:id,callback_query:{id:'query-'+id,data:'guide:exchanges',from:{id:51},message:{chat:{id:51,type:'private'}},...changes}});
+  const message=(id,type='private')=>({update_id:id,message:{text:'Биржи и кошельки',from:{id:51},chat:{id:type==='private'?51:-100111,type}}});
+  try{
+    assert.equal((await deliver(callback(900))).status,200);
+    assert.deepEqual(sent.map(c=>c.method),['answerCallbackQuery','sendPhoto']);
+    const form=sent[1].body,caption=form.get('caption'),photo=form.get('photo');
+    assert.equal(form.get('chat_id'),'51');assert.equal(sent[1].headers,undefined);
+    assert.equal(photo.type,'image/png');assert.equal(photo.name,'bybit.png');
+    assert.equal(createHash('sha256').update(Buffer.from(await photo.arrayBuffer())).digest('hex'),'5f45f88391cda25dccf086ccaf7fe89b1029e96bdfe468d41aae7a02bd1b9ca7');
+    for(const text of ['📈 <b>Bybit — краткая инструкция</b>','https://play.google.com/store/apps/details?id=com.bybit.app','Standard — основной уровень','Advanced / Pro — для повышенных лимитов','Google Authenticator (2FA)','покупать и продавать криптовалюту','хранить USDT, BTC, ETH','пополнять и выводить криптовалюту','пользоваться P2P','обменивать валюты','торговать на Spot и Futures','использовать Earn, Copy Trading и торговых ботов','Для первого пополнения используйте небольшую тестовую сумму.','Скачать → регистрация → KYC → Google Authenticator → тестовое пополнение → основные операции.','href="https://vchange.io/"'])assert.ok(caption.includes(text),text);
+    assert.equal((caption.match(/❤️/g)||[]).length,7);assert.ok(caption.includes('<blockquote expandable>'));
+    assert.ok(caption.replace(/<[^>]*>/g,'').length<=1024,'complete formatted caption fits the Telegram limit');assert.equal(form.get('parse_mode'),'HTML');
+    assert.deepEqual(JSON.parse(form.get('reply_markup')),{inline_keyboard:[[{text:'← К инструкциям',callback_data:'menu:instructions'}]]});
+    await deliver(callback(900));assert.equal(sent.length,2,'duplicate update must not send twice');
+    await deliver(message(901));assert.equal(sent.length,3);assert.equal(sent[2].method,'sendPhoto');assert.equal(sent[2].body.get('caption'),caption);
+    for(const [id,type] of [[902,'group'],[903,'supergroup']])await deliver(message(id,type));
+    await deliver(callback(904,{from:{id:52}}));
+    await deliver(callback(905,{message:{chat:{id:-100111,type:'supergroup'}}}));
+    await deliver(callback(906,{message:undefined}));assert.equal(sent.length,3);
   }finally{globalThis.fetch=originalFetch;env.DB.close()}
 });
 
