@@ -22,7 +22,7 @@ const noSend=()=>{throw Error('Scheduling must not send Telegram messages')};
 const visible=env=>listEvents(env,new URL('https://example.com/api/events'));
 
 test('scheduled post stays private, publishes once with its photo, then sends only later reminders',async()=>{
-  const env=fixture(),sent=[];const telegram=async(_env,method,body)=>{sent.push({method,body});return {message_id:sent.length}};
+  const env=fixture(),sent=[];const telegram=async(_env,method,body)=>{if(method==='deleteMessages')return true;sent.push({method,body});return {message_id:sent.length}};
   try{
     let event=await saveEvent(env,sample());
     let status=await configureNotifications(env,event.id,plan(),noSend,clock);
